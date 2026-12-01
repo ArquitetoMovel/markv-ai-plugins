@@ -1,0 +1,263 @@
+# Execução por Ondas, Checkpoint de Contexto e Histórico em Duas Camadas
+
+Referência canônica do `feature-builder` para execuções multi-feature / por onda em
+projeto único, guardrails de orçamento de contexto (checkpoint 30% / rollover 20%),
+registro vivo de execução e desvios de orquestração, e retenção de histórico em duas
+camadas. Em `mode=solution`, prevalecem os contratos de [solution-builder](../../solution-builder/SKILL.md).
+
+---
+
+## 1. Modo de Execução por Ondas / Multi-Feature (Projeto Único)
+
+Ativado quando o usuário solicita múltiplas features ou uma onda inteira no modo
+single-project (ex.: `Implemente a onda 2`, `Implemente F04 F05 F06`).
+
+### 1.1 Isolamento por Worktree por Feature (padrão automático)
+
+- **Padrão:** `worktrees=auto`. Sempre que o usuário solicitar múltiplas features ou uma
+  onda e o ambiente Git suportar `git worktree`, cada feature recebe um worktree isolado
+  criado a partir de um `base_commit` SHA verificado na branch de integração atual — sem
+  trocar a branch do checkout principal.
+- **Desativação ou fallback:** o usuário pode passar `worktrees=off` para executar as
+  features em sequência na branch atual. Se o ambiente/host não suportar ou não autorizar
+  worktrees, faça fallback automático para execução sequencial por feature, registrando o
+  motivo em `Fallbacks` e em **Desvios de Orquestração**.
+- **Convenção de criação e nomes:**
+  - Base verificada: registre `base_commit=$(git rev-parse HEAD)` da branch de integração.
+  - Caminho isolado: `<tmpdir>/<repo-name>-sdd-<run-id>/<feature-id>` (ou caminho de
+    worktree autorizado pelo host).
+  - Branch temporária do worktree: `sdd/<run-id>/<feature-id>` (criada a partir de
+    `base_commit` via `git worktree add -b sdd/<run-id>/<feature-id> <worktree_path> <base_commit>`).
+  - **Regra de branch:** em execução de **feature única**, o `feature-builder` nunca cria
+    nem troca branches. A criação de branches/worktrees temporários é permitida
+    exclusivamente neste Modo por Ondas e o checkout principal permanece na branch de
+    integração durante toda a execução.
+- **Limpeza obrigatória:** após o merge bem-sucedido na branch de integração e a validação
+  da convergência, remova o worktree (`git worktree remove <worktree_path>`) e a branch
+  temporária (`git branch -d sdd/<run-id>/<feature-id>`). Nunca deixe worktrees órfãos ao
+  encerrar a execução (em caso de aborto, preserve worktrees com trabalho não integrado e
+  registre seus caminhos no `checkpoint.md` para retomada).
+
+### 1.2 Controle de Dependências (Dependency Gating) e Concorrência
+
+- **Teto de slots:** o limite efetivo `min(max-workers, workerSlotCap)` é compartilhado
+  por todos os workers ativos de todas as features da onda. Cada unidade consome 1 slot em
+  janela limpa (`cleanContextParam`) e libera o slot ao concluir.
+- **Foundation Features:** em projeto greenfield ou com Foundation parcial, features de
+  fundação continuam rodando em sequência até estabilizar a base compartilhada.
+- **Dependency Gating entre ondas:** quando o usuário solicita múltiplas ondas ou features
+  com dependências parciais (ex.: F12 na Onda N+1 dependendo apenas de contratos de F04 e
+  F07), a feature dependente entra na fila de workers assim que **suas dependências
+  específicas de contrato** estiverem estabilizadas e integradas — sem precisar esperar
+  features não relacionadas e **nunca** caindo em execução inline no orquestrador.
+- **Worktrees paralelos:** workers atuando em worktrees *distintos* têm árvores de trabalho
+  independentes e podem rodar em paralelo até o teto de slots. Operações compartilhadas de
+  repositório (`git worktree add/remove`, `git merge`, `git branch` na raiz de integração)
+  são sempre serializadas pelo orquestrador.
+
+### 1.3 Barreira de Integração
+
+Quando uma feature conclui suas fases no worktree:
+
+1. O orquestrador garante que não há workers ativos naquele worktree.
+2. O orquestrador faz `git merge --no-ff` (ou `cherry-pick` limpo, conforme histórico da
+   branch) na branch de integração atual.
+3. Se houver arquivos compartilhados que conectam features (`.xcodeproj`, registro de DI,
+   shell de UI/editor, rotas globais, registries, manifestos), o orquestrador **NÃO** os
+   edita inline: despacha uma **unidade exclusiva de `integration`** ao especialista da
+   stack na branch de integração (após convergir os writers pendentes), com `write_files`
+   explícito e janela limpa.
+
+### 1.4 Fechamento Incremental de Features
+
+- Execute o **Step 8 (Verificação Final)** e o **Step 9 (`docs/prd_map_progress.json`)**
+  **por feature** (ou imediatamente ao fechar cada sub-onda acoplada) logo após a
+  convergência na branch de integração.
+- **Proibido acumular features abertas:** nunca mantenha múltiplas features em
+  `in-progress` para atualizar o roadmap em bloco apenas no fim da sessão. Cada feature
+  verificada com `success` transita imediatamente para `done`, com commit verificado e
+  checkpoint atualizado.
+
+---
+
+## 2. Protocolo de Folga de Contexto (Context Headroom), Checkpoint e Rollover
+
+Para impedir a degradação da janela do orquestrador em execuções longas:
+
+### 2.1 Verificação contínua
+
+No início e no fim de cada fase, lote ou barreira de integração:
+
+- **Quando `contextTelemetry=exposto`:** leia a `%` de contexto livre informada pelo host e
+  registre `context_free_pct` no `ledger.json`.
+- **Quando `contextTelemetry=heurística`:** acompanhe o acumulado de unidades despachadas e
+  turnos do orquestrador na sessão atual. Acione o gatilho de checkpoint preventivamente a
+  cada **6 unidades concluídas ou ao fim de cada onda/2 fases**, e o gatilho de rollover
+  antes de ultrapassar **12–15 unidades orquestradas na mesma sessão** (ou antes de iniciar
+  uma nova onda após uma onda pesada).
+
+### 2.2 Gatilho de Checkpoint (≤30% de contexto livre)
+
+Ao atingir **≤30% de contexto livre** (ou o limiar heurístico equivalente), persista ou
+atualize imediatamente `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` contendo:
+
+```markdown
+# SDD Run Checkpoint — <run-id>
+
+- **Timestamp (UTC):** <ISO-8601>
+- **Branch de integração:** <branch> | **HEAD SHA:** <sha>
+- **Folga de contexto:** <XX% livre ou heurística: N unidades>
+- **Harness / Capacidades:** <harness, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover>
+- **Política de modelos:** programação=<origem/solicitado/resolvido>, testes=<origem/solicitado/resolvido>
+
+## Features e Worktrees
+| Feature | Status Roadmap | Worktree / Branch | Base Commit | Último Commit | Próxima Ação |
+| --- | --- | --- | --- | --- | --- |
+
+## Quadro de Unidades (Resumo)
+| Unit ID | Feature | Fase | Papel | Status | Commit Testado | Artefato Analisado |
+| --- | --- | --- | --- | --- | --- | --- |
+
+## Evidências de Teste Verificadas
+- `<caminho-do-artefato>` | SHA `<tested_commit>` | `<passed/failed/skipped>` | Parsed: sim
+
+## Decisões Arquiteturais e Adaptações
+- <decisão curta>
+
+## Desvios de Orquestração Registrados
+- <timestamp> | <tipo> | <motivo> | <próxima oportunidade de reenfileiramento>
+
+## Trabalho Pendente (Ordem Exata de Retomada)
+1. <próximo passo concreto>
+```
+
+### 2.3 Gatilho de Rollover (≤20% de contexto livre)
+
+Ao atingir **≤20% de contexto livre** (ou o limiar heurístico de rollover):
+
+1. **Pare imediatamente** de despachar novas fases ou novas features.
+2. Aguarde a convergência de todas as unidades atualmente ativas (nunca abandone writers).
+3. Persista a versão final de `checkpoint.md` e `ledger.json` em
+   `<git-common-dir>/sdd-runs/<run-id>/` e certifique-se de que features já verificadas
+   foram fechadas em `docs/prd_map_progress.json`.
+4. Acione ou instrua o usuário a iniciar uma **nova sessão limpa de orquestrador**
+   inicializada **apenas** com:
+   - `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md`
+   - `docs/prd_map_progress.json`
+   - As specs/planos estritamente necessários para a próxima unidade pendente.
+
+---
+
+## 3. Registro Vivo de Execução e Desvios de Orquestração
+
+### 3.1 Ledger por Unidade (`ledger.json`)
+
+Persistido em `<git-common-dir>/sdd-runs/<run-id>/ledger.json` e atualizado a cada despacho,
+conclusão, falha ou desvio:
+
+```json
+{
+  "run_id": "20261122T213000Z-wave2",
+  "project_root": "/abs/path/to/repo",
+  "integration_branch": "main",
+  "started_at": "2026-11-22T21:30:00Z",
+  "updated_at": "2026-11-22T21:45:00Z",
+  "capabilities": {
+    "harness": "nome",
+    "workerSlotCap": 3,
+    "cleanContextParam": "fork_turns=none",
+    "contextTelemetry": "exposto",
+    "sessionRollover": "handoff manual"
+  },
+  "units": [
+    {
+      "unit_id": "F04-P1-U1",
+      "feature": "F04",
+      "phase": "1",
+      "role": "implementation",
+      "worker_id": "w-01",
+      "worktree": "/tmp/repo-sdd-run/F04",
+      "base_commit": "abc1234",
+      "tested_commit": null,
+      "attempt": 1,
+      "model_origin": "default",
+      "model_requested": "inherit",
+      "model_resolved": "inherit",
+      "model_effective": "não informado pelo host",
+      "context_free_pct": 78,
+      "artifact_path": null,
+      "status": "completed",
+      "started_at": "2026-11-22T21:31:00Z",
+      "finished_at": "2026-11-22T21:36:00Z"
+    }
+  ],
+  "orchestration_deviations": [
+    {
+      "timestamp": "2026-11-22T21:40:00Z",
+      "type": "worker-reuse | inline-unit | missing-clean-fork | fragmented-validation",
+      "unit_id": "F07-P2-U2",
+      "reason": "motivo concreto e objetivo",
+      "requeue_opportunity": "próximo slot livre após conclusão da unidade F04-P2-U1"
+    }
+  ]
+}
+```
+
+### 3.2 Registro Imediato Obrigatório de Desvios de Orquestração
+
+No momento exato em que ocorrer qualquer um dos eventos abaixo, registre imediatamente em
+`orchestration_deviations` (e reporte na subseção **Desvios de Orquestração** do Passo 10):
+
+1. **`inline-unit`:** uma unidade ou feature rodou inline no orquestrador em vez de worker.
+2. **`worker-reuse`:** uma janela de worker existente foi reutilizada (ex.: retentativa na
+   mesma unidade quando o host falhou ao abrir janela limpa).
+3. **`missing-clean-fork`:** o parâmetro de contexto limpo (`cleanContextParam`) não estava
+   disponível no host e o worker herdou histórico da conversa pai.
+4. **`fragmented-validation`:** uma checagem de validação foi fragmentada em múltiplas
+   rodadas ou adiada para a barreira seguinte.
+
+Cada entrada **DEVE** informar obrigatoriamente:
+- **`reason`** (motivo técnico real), e
+- **`requeue_opportunity`** (próxima oportunidade concreta de devolver o trabalho a workers
+  limpos / consolidar a validação no mesmo SHA).
+
+---
+
+## 4. Modelo em Duas Camadas para Histórico de Execuções
+
+Para acumular evidências reais entre execuções sem poluir o repositório Git nem os PRs do
+produto:
+
+### Camada 1 — Retenção Local Completa (Padrão, Fora do Git)
+
+- **Local canônico:** `<git-common-dir>/sdd-runs/<run-id>/` (resolvido via
+  `git rev-parse --path-format=absolute --git-common-dir`; em repositório sem `.git`, use
+  `<tmpdir>/sdd-runs/<project-hash>/<run-id>/`).
+- **Propriedades:** invisível ao `git status`, não exige editar `.gitignore`, acessível
+  dentro do sandbox do repositório e automaticamente compartilhado entre todos os Git
+  worktrees do mesmo projeto. **Nunca adicione nada dessa pasta ao stage Git.**
+- **Arquivos retidos após o término da execução:**
+  - `ledger.json` — registro vivo por unidade e desvios de orquestração
+  - `checkpoint.md` — último checkpoint de estado/retomada
+  - `run-summary.md` — resumo consolidado da execução (mesmo conteúdo base do Passo 10)
+  - `metrics.json` — métricas agregadas (contagem de unidades por papel/status, retries,
+    desvios por tipo, features fechadas, bundles analisados, folga mínima de contexto)
+  - `artifacts/` — logs verbosos e bundles de teste (`.xcresult`, JUnit XML, TRX). Logs e
+    bundles pesados podem ser limpos opcionalmente após o parse e fechamento da execução,
+    mas os quatro arquivos estruturados leves acima permanecem retidos localmente como
+    insumo empírico para retrospectivas e evolução do plugin.
+
+### Camada 2 — Relatório Consolidado Sanitizado (Opt-In para Versionamento)
+
+- **Ativação:** exclusivamente sob pedido explícito do usuário via `save-run-report` (ou
+  `save-run-report=<diretório>`). Sem essa opção, nada é gravado em `docs/`.
+- **Destino padrão:** `docs/sdd-runs/<run-id>/` no projeto-alvo (ou o diretório externo
+  informado pelo usuário, ex.: um repositório de benchmarks do plugin).
+- **Conteúdo exportado (estritamente sanitizado):**
+  - `run-summary.md` — relatório consolidado de auditoria da execução
+  - `metrics.json` — métricas estruturadas enxutas
+- **Regras de sanitização obrigatórias antes de exportar:**
+  - Remover logs brutos e bundles pesados.
+  - Remover segredos, tokens, credenciais ou variáveis de ambiente sensíveis.
+  - Substituir caminhos absolutos locais da máquina (ex.: `/Users/...`, `/private/tmp/...`)
+    por caminhos relativos ao repositório ou marcadores neutros (`<project-root>`, `<worktree>`).

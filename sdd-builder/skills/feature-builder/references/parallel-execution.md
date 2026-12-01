@@ -26,9 +26,11 @@ globais do host. Valem só para a execução atual, inclusive retries e verifica
 | Opção | Padrão | Semântica |
 | --- | --- | --- |
 | `execution=parallel` ou `execution=sequential` | `parallel` | Paralelo somente entre unidades elegíveis da mesma fase; sequencial mantém um worker ativo por vez. |
-| `max-workers=N` | `3` | Inteiro positivo. Limita todos os workers ativos, incluindo testes, ao menor valor entre N e os slots disponíveis no host. |
+| `max-workers=N` | `3` | Inteiro positivo. Limita apenas **workers simultaneamente ativos** (slots de concorrência), não o total de workers criados na execução. Teto efetivo: `min(N, workerSlotCap)`. |
 | `implementation-model=inherit` ou `implementation-model=<ID>` | `inherit` | Modelo de programação para unidades de implementação e integração, inclusive correções. |
-| `test-model=inherit` ou `test-model=<ID>` | `inherit` | Modelo dos workers de autoria e execução de testes, inclusive validações finais. |
+| `test-model=inherit` ou `test-model=<ID>` | `inherit` | Modelo dos workers de autoria, execução de testes e diagnóstico, inclusive validações finais. |
+| `worktrees=auto\|on\|off` | `auto` | Em modo onda/multi-feature (projeto único), usa worktrees por feature automaticamente quando disponíveis (`off` desativa e serializa features). |
+| `save-run-report` ou `save-run-report=<caminho>` | desativado | Exportação opt-in (Camada 2) do resumo sanitizado da execução para `docs/sdd-runs/` ou caminho informado. |
 
 Aceite equivalentes como `modo paralelo`, `sem paralelismo`, `no máximo 2 agentes`
 e preferências por nome de modelo para um ou ambos os papéis. Resolva nomes/IDs no harness atual conforme [Seleção de modelos](model-selection.md).
@@ -61,31 +63,74 @@ ele aplica `feature-builder` na sessão atual e despacha os workers diretamente.
 reavalie com o usuário a execução inline e a herança de modelo quando diferirem do plano
 aceito; não abra outra árvore de agentes nem dispense testes.
 
+## Contrato de Orquestrador Enxuto e Reciclagem de Slots
+
+1. **Orquestrador Enxuto (Thin-Orchestrator Contract):** o orquestrador APENAS planeja,
+   despacha, revisa retornos compactos ou diffs direcionados, executa operações Git
+   (`merge`/`cherry-pick`/`stage`/`commit`), atualiza o roadmap e toma decisões finais de
+   status. Ele **NÃO** edita arquivos compartilhados de integração (`.xcodeproj`, DI wiring,
+   views de editor, routers, manifestos, cola entre features) inline — essas alterações vão
+   para unidades exclusivas de `integration` despachadas ao especialista da stack.
+2. **Proibição de fallback inline com workers disponíveis:** nunca implemente uma feature ou
+   unidade inline no chat principal para contornar slots ocupados. Se todos os slots
+   estiverem ocupados, enfileire a unidade/feature até que um worker termine e libere um slot.
+3. **Regra Estrita de Janela Limpa:** toda `work-unit` DEVE iniciar em contexto vazio/não
+   bifurcado usando o `cleanContextParam` detectado (ex.: `fork_turns=none`, `fork` omitido
+   ou sessão filha limpa `sdd_dispatch`). Enviar um prompt menor em uma sessão com fork
+   viola este contrato.
+4. **Ciclo de Vida de Reciclagem de Slots:** `max-workers` limita apenas **slots de
+   concorrência simultâneos**, nunca o total de workers criados durante a execução. Ao
+   concluir uma unidade, o worker é encerrado/aposentado para que seu slot seja reciclado
+   por um **novo** worker limpo na unidade seguinte.
+5. **Proibição Rígida de Reutilização Entre Features e Entre Papéis:** um worker de
+   `implementation` NÃO PODE ser reutilizado para `test-authoring`, `test-execution`,
+   `diagnostic` ou outra feature. A única continuação permitida é uma retentativa curta e
+   explícita da *mesma unidade exata* quando o host não consegue criar um substituto limpo —
+   e isso DEVE ser registrado imediatamente em **Desvios de Orquestração** com o motivo e a
+   próxima oportunidade de reenfileiramento.
+6. **Delegação de Builds, Testes e Diagnósticos com Retorno Limitado:** builds, suítes de
+   teste, comparações com ferramentas externas e análise de logs/`.xcresult` rodam em
+   workers (`test-execution` ou `diagnostic`, `write_files: []`) que gravam logs verbosos em
+   disco (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`) e retornam resumo compacto
+   (contagens pass/fail/skip, tabela TC→AC, ≤30 linhas de erro e caminho do artefato
+   analisado). O orquestrador só abre fatias pontuais de arquivo/log ao decidir uma correção.
+7. **Folga de Contexto e Registro Vivo:** no início e no fim de cada fase/lote, registre o
+   estado no **Registro Vivo** (`<git-common-dir>/sdd-runs/<run-id>/ledger.json`) e verifique
+   a folga de contexto (checkpoint durável em ≤30% livre; rollover para nova sessão limpa em
+   ≤20% livre — detalhes em [Execução por ondas e checkpoint](wave-execution.md)).
+
 ## Decomposição da fase
 
-O orquestrador mantém o quadro de unidades em memória/tarefas do host, sem criar mais
-arquivos no projeto alvo. Não altere `plan.md` para acomodar o scheduler.
+O orquestrador mantém o quadro de unidades nas tarefas do host e no estado local não
+rastreado da execução (`<git-common-dir>/sdd-runs/<run-id>/ledger.json`), sem criar arquivos
+extras commitados em `docs/` nem alterar `plan.md` para acomodar o scheduler.
 
-Cada unidade tem:
+Cada unidade recebe um **Pacote Autocontido de Unidade (Self-Contained Unit Packet)** com:
 
-- `id`, feature, fase, `role`, objetivo e especialista da stack pertinente.
-- `read_files`, `write_files` com caminhos concretos, `depends_on` e contratos de entrada
-  e saída. Diretório amplo ou conjunto desconhecido não comprova independência.
+- `id`, feature, fase, `role` (`implementation`, `integration`, `test-authoring`,
+  `test-execution` ou `diagnostic`), objetivo e especialista da stack pertinente.
+- `base_commit` (SHA verificado), `worktree_path` (ou `project_root`), `read_files`,
+  `write_files` com caminhos concretos, `depends_on` e trechos de contratos estabilizados.
+  Diretório amplo ou conjunto desconhecido não comprova independência.
 - `resources`: build/cache, banco/schema, portas, simulador, fixtures e relatórios usados
   pelos comandos, incluindo caminhos gerados que não aparecem no Component Overview.
-- Trechos relevantes de spec/plano, TC/ACs, convenções locais, comandos com cwd e critério
-  de término. Encaminhe apenas o contexto necessário, sem histórico completo do chat.
-- Estado `pending`, `running`, `completed`, `blocked` ou `failed`, origem, modelo solicitado e
-  resolvido/efetivo, tentativas e retorno compacto.
+- Trechos relevantes de spec/plano, IDs `TC`/`AC`, convenções locais, comandos com `cwd`,
+  timeout explícito (para testes/UI/builds), diretório de saída para logs/artefatos e
+  critério de término. Encaminhe apenas o contexto necessário, sem histórico do chat.
+- Estado `pending`, `running`, `completed`, `blocked` ou `failed`, `worker_id`, origem,
+  modelo solicitado/resolvido/efetivo, `context_free_pct`, tentativas, `artifact_path`,
+  `tested_commit` e retorno compacto.
 
-Separe implementação e testes. `implementation` vai ao especialista da tecnologia;
-`test-authoring` e `test-execution` vão ao `sdd-test-specialist`, acompanhados das
+Separe implementação e testes. `implementation` e `integration` vão ao especialista da
+tecnologia; `test-authoring`, `test-execution` e `diagnostic` vão ao `sdd-test-specialist`
+(ou especialista da stack para diagnósticos específicos de toolchain), acompanhados das
 convenções de teste da stack. Arquivos de produção com testes embutidos não podem ter
 dois escritores: autoria aguarda a implementação e recebe autorização explícita para
-editar só a seção de teste, ou o orquestrador integra o teste em janela exclusiva.
+editar só a seção de teste, ou o orquestrador despacha uma unidade exclusiva de `integration`.
 
-Manifestos, lockfiles, registros DI, rotas globais, schemas, migrações, tipos públicos e
-fixtures globais pertencem a unidades `integration` exclusivas, executadas antes ou
+Manifestos, lockfiles, registros DI, `.xcodeproj`, wiring de UI/editor, rotas globais,
+schemas, migrações, tipos públicos e fixtures globais pertencem a unidades `integration`
+exclusivas (despachadas ao especialista da stack, não editadas inline), executadas antes ou
 depois do lote paralelo conforme suas dependências. Estabilize primeiro os contratos
 necessários. Não isole artificialmente passos que precisam decidir uma API juntos.
 
@@ -101,11 +146,9 @@ Duas unidades só podem estar ativas juntas quando **todas** as condições fore
 4. Seus comandos não varrem entradas que outro worker modifica. Build/teste do projeto
    inteiro fica na barreira da fase; checks locais só com escopo e recursos isolados.
 
-Escolha um conjunto de unidades elegíveis até o limite efetivo e dispare as chamadas
-concorrentes pela primitiva do host. Aguarde os retornos, inspecione os arquivos e os
-contratos e então libere dependentes ou o próximo lote. Não cruze fronteiras de fases.
-Se os slots estiverem ocupados, aguarde os workers ativos liberarem capacidade; não
-reinicie chamadas rejeitadas em loop nem aumente o limite configurado para contornar o host.
+Escolha um conjunto de unidades elegíveis até o limite efetivo (`min(max-workers, workerSlotCap)`) e dispare as chamadas concorrentes pela primitiva do host, **sempre com `cleanContextParam` explícito** (contexto limpo sem histórico pai). Aguarde os retornos, aposente cada worker concluído para reciclar o slot, registre a unidade no `ledger.json`, inspecione os arquivos/contratos e então libere dependentes ou o próximo lote em novos workers limpos. Não cruze fronteiras de fases.
+Se os slots estiverem ocupados, enfileire e aguarde os workers ativos liberarem capacidade; não
+reinicie chamadas rejeitadas em loop, não implemente a unidade inline no chat principal nem aumente o limite configurado para contornar o host.
 Se a independência for incerta, una os passos em uma unidade ou serialize. Um grafo
 cíclico exige replanejar o agrupamento, não aguardar indefinidamente.
 

@@ -43,10 +43,11 @@ Somente o orquestrador aplica `specPath` e `contractRevision`. Nenhum filho edit
 `docs/solutions/`, faz stage/commit ou despacha outras features. Sem esse pacote,
 single e batch por onda local mantêm os contratos atuais.
 
-Generate implementation-ready technical specifications based on the project's PRD and existing codebase patterns. The skill has two modes:
+Generate implementation-ready technical specifications based on the project's PRD and existing codebase patterns. The skill has three modes:
 
 - **Single-feature mode (default):** operates on one feature at a time, identified by its PRD feature ID (F01, F02...), with an interactive interview (Steps 1–6 below).
-- **Batch mode:** operates on multiple features from the same wave in parallel, auto-accepting all interview recommendations. Activated automatically when the input contains multiple IDs, a wave reference, or a mix. See the **Batch Mode** section near the end of this file.
+- **Batch mode:** operates on multiple features from the same wave in bounded parallel batches (`min(max-workers, available_host_slots)`, default `3`), auto-accepting all interview recommendations. Activated automatically when the input contains multiple IDs, a wave reference, or a mix. See the **Batch Mode** section near the end of this file.
+- **Modo Delegado de Revisão Pré-Voo / Análise de Lacunas (Pre-flight Gap Analysis):** ativado quando o projeto já possui PRD e specs existentes/parciais que precisam ser auditadas contra a base de código antes de disparar ondas de implementação. Em vez de ler toda a documentação e o código-fonte inline no orquestrador principal, despache workers filhos somente leitura em contexto limpo por onda/feature (respeitando `min(max-workers, available_host_slots)`, padrão `3`, reciclando slots ao concluir) para retornar saídas estruturadas e compactas: (1) divergências entre código e spec com evidência exata `arquivo:linha`, (2) lacunas de contrato/AC/teste, (3) decisões técnicas propostas e (4) itens que exigem aprovação do usuário. O orquestrador consolida os retornos compactos e decide com o usuário antes de regenerar specs ou iniciar a etapa 3.
 
 This is **Step 2 of the SDD journey**: it reads the PRD produced by `prd-builder`, consumes the roadmap to know which features are still `todo`, and produces the inputs that `feature-builder` implements.
 
@@ -409,7 +410,7 @@ Batch plan for <input>:
 - F07 Background Processing Pipeline (full scope) — already has spec (skip / regenerate?)
 - F12 Administration Panel (full scope — no Core/Full split) — new
 
-Mode: parallel (N sub-agents)   # or "sequential (Foundation detected)" when applicable
+Mode: parallel (up to min(max-workers, available_host_slots), default 3; slots recycled per feature)   # or "sequential (Foundation detected)" when applicable
 Codebase state: Foundation complete   # or greenfield / Partial Foundation
 Output language: en   # resolved from the roadmap's lang field
 Auto-accept: all spec-builder recommendations will be applied
@@ -429,8 +430,8 @@ Proceed only on explicit "yes". On "no" or any negative/ambiguous response, abor
 
 **B.5: Dispatch sub-agents**
 
-- **Sequential phase (Foundations only, when greenfield or Partial Foundation):** dispatch Foundation sub-agents one at a time, waiting for each to complete before starting the next, in the order they appear in PRD Section 8.
-- **Parallel phase:** dispatch all remaining sub-agents in a single message with multiple Agent tool calls, no concurrency cap.
+- **Sequential phase (Foundations only, when greenfield or Partial Foundation):** dispatch Foundation sub-agents one at a time in clean, non-forked contexts, waiting for each to complete before starting the next, in the order they appear in PRD Section 8.
+- **Parallel phase (bounded concurrency + clean slot recycling):** dispatch remaining sub-agents in bounded batches up to **`min(max-workers, available_host_slots)`** (default **`3`**). Every sub-agent MUST start in a clean, non-forked context (`cleanContextParam`, e.g., `fork_turns=none`, omitted `fork`, or `sdd_dispatch`). As each sub-agent finishes, retire it and recycle its slot for the next queued feature — never fan out unboundedly past host slot limits and never reuse a sub-agent across features.
 - Each sub-agent prompt includes:
   - The target feature ID and the PRD path
   - The resolved output language
@@ -438,6 +439,7 @@ Proceed only on explicit "yes". On "no" or any negative/ambiguous response, abor
   - The Auto-Accept Policy below, replacing the interactive interview (Step 2)
   - Reminder to save `spec.md`, `plan.md` and `tests.md` per Step 5
   - Explicit instruction NOT to write to `docs/prd_map_progress.json`
+  - Instruction to return a compact summary (generated paths, complexity, phase count, test case count, key assumptions) instead of pasting full documents into the parent context.
 
 Each sub-agent performs its own Pattern Discovery (Step 1.3) independently — no sharing between sub-agents.
 
@@ -514,6 +516,7 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 
 **Always (Batch Mode):**
 - Validate the same-wave rule before dispatch; reject cross-wave batches
+- Cap concurrent sub-agents at `min(max-workers, available_host_slots)` (default `3`), using clean non-forked contexts and recycling slots as sub-agents complete
 - Present a consolidated plan and await explicit confirmation before dispatching sub-agents
 - Skip features whose `spec.md` already exists unless the user explicitly requests regeneration
 - Run Foundation features sequentially when the codebase is greenfield or Partial Foundation
@@ -522,6 +525,7 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 
 **Never (Batch Mode):**
 - Mix features from different waves in the same batch
+- Fan out sub-agents without a concurrency cap or reuse a sub-agent across features
 - Dispatch Foundation features in parallel when any Foundation is still unimplemented
 - Cancel running sub-agents because another sub-agent failed
 - Share a single Pattern Discovery across sub-agents — each runs its own

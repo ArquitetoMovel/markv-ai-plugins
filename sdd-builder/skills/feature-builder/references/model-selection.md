@@ -35,9 +35,18 @@ Detecte o ambiente pela identificação da sessão, metadados das ferramentas e 
 local relevante. O modelo da conversa e a presença de `.claude/`, `.cursor/` ou `.codex/`
 no repositório não comprovam qual harness está ativo.
 
-Registre harness, fonte da identificação, delegação, concorrência, profundidade e seleção
-nativa por chamada, perfil ou sessão. Use o schema real da ferramenta e confira se um
-override exige contexto novo ou parâmetro específico. Não invente chamadas universais.
+Registre harness, fonte da identificação, delegação, concorrência, profundidade, seleção
+nativa por chamada/perfil/sessão e as quatro capacidades operacionais obrigatórias abaixo:
+
+| Capacidade | O que detectar e registrar |
+| --- | --- |
+| `cleanContextParam` | Parâmetro ou primitiva exata que cria worker com histórico zerado sem bifurcar a conversa pai (ex.: `fork_turns=none` em hosts com threads bifurcáveis, `fork` omitido em hosts de swarm/subagentes, `sdd_dispatch` no OpenCode). Se o host herdar histórico por padrão sem forma de desativar, registre `não suportado` e acione registro obrigatório em **Desvios de Orquestração**. |
+| `workerSlotCap` | Distinção entre slots totais do host e slots disponíveis para workers (ex.: `4 totais = 1 orquestrador + 3 workers`). `max-workers` efetivo é sempre `min(max-workers, workerSlotCap)`. |
+| `contextTelemetry` | Se o host expõe `%` de contexto livre (`exposto`) ou se os gatilhos de checkpoint (≤30%) e rollover (≤20%) usarão heurística de fallback por turnos/unidades (`heurística`). |
+| `sessionRollover` | Se o host suporta continuação limpa em uma nova sessão de orquestrador a partir de `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` (`nativo` ou `handoff manual`). |
+
+Use o schema real da ferramenta e confira se um override exige contexto novo ou parâmetro
+específico. Não invente chamadas universais.
 
 Consulte o catálogo apenas quando necessário para resolver overrides, restrições ou um
 pedido de opções. Sem overrides, a falta de catálogo ou de identificação precisa do
@@ -63,20 +72,21 @@ sondar disponibilidade nem substitua a escolha pelo padrão.
 
 Prepare um plano concreto e curto a partir de `plan.md`, sem o reescrever. Mostre:
 
-- Feature, fases, unidades, especialistas e dependências.
-- Paralelismo elegível, integrações exclusivas e validações de cada fase.
-- Harness, modo efetivo, limite de workers e limitações relevantes.
+- Feature(s), fases, unidades, especialistas e dependências.
+- Paralelismo elegível, integrações exclusivas, validações de cada fase e uso de worktrees (quando em modo onda/multi-feature).
+- Harness, modo efetivo, `workerSlotCap` (slots totais vs. slots de worker), `cleanContextParam`, `contextTelemetry`, `sessionRollover` e limitações relevantes.
 - Modelo e origem por papel. `implementation-model` cobre `implementation` e `integration`;
-  `test-model` cobre `test-authoring` e `test-execution`, inclusive retries e verificação
+  `test-model` cobre `test-authoring`, `test-execution` e `diagnostic`, inclusive retries e verificação
   final. Nenhum deles troca o modelo do orquestrador.
 
 Exemplo sem preferência de modelos:
 
 ```text
 Plano de implementação: F03
-Execução: parallel | Máximo de workers: 3, conforme capacidade do host
-Fase 1: contratos e registros, em sequência.
-Fase 2: implementação e autoria de testes independentes; execução após convergência.
+Execução: parallel | Slots: 4 totais (1 orquestrador + 3 workers) | Máximo de workers: 3
+Isolamento: cleanContextParam=<parâmetro detectado> | Telemetria: <exposto/heurística> | Rollover: <nativo/handoff manual>
+Fase 1: contratos e registros (unidade exclusiva de integration), em sequência.
+Fase 2: implementação e autoria de testes independentes (slots reciclados por unidade); execução após convergência.
 Fase 3: integração, suíte completa e critérios de aceite.
 Programação: inherit (origem: default).
 Testes: inherit (origem: default).
@@ -143,7 +153,10 @@ humana; a aprovação de testes gerados pelo próprio fluxo não basta como evid
 
 Com o adaptador `opencode-sdd-builder`, `sdd_dispatch` usa `inherit` por padrão quando
 `model` é omitido. Para overrides, consulte `sdd_models` e use `providerID/modelID` exato.
-A sessão filha herda o modelo da sessão pai ou o padrão do host quando o pai não o expõe;
-o retorno distingue solicitado/resolvido/efetivo. O coordenador mantém seu modelo.
-O adaptador serializa Git e limita três janelas globais, sem delegação aninhada. A skill
-`sdd-opencode` define o mapeamento de ferramentas e a recuperação de locks.
+A sessão filha nasce sempre limpa (`cleanContextParam`: sessão isolada `sdd_dispatch` sem
+histórico pai), herda o modelo da sessão pai ou o padrão do host quando o pai não o expõe,
+e retorna apenas a resposta final limitada (em vez de despejar todo o histórico da sessão).
+O retorno distingue solicitado/resolvido/efetivo. O coordenador mantém seu modelo.
+O adaptador serializa Git por worktree (`gitRoot`) ou por repositório (`--git-common-dir`
+para operações compartilhadas) e limita três slots globais de worker, sem delegação
+aninhada. A skill `sdd-opencode` define o mapeamento de ferramentas e a recuperação de locks.

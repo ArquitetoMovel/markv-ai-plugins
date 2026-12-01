@@ -54,7 +54,8 @@ Sem PRD não há spec. Se não encontrar um PRD no projeto, pare e oriente o usu
 2. **Escolher o modo**
 
     - Uma feature na entrada: modo single, com entrevista, uma pergunta por vez, sempre com a sua recomendação junto da pergunta.
-    - Várias features ou uma onda: modo batch, com a política de auto-aceite da skill. Apresente o plano consolidado e só dispare os subagentes após um "sim" explícito.
+    - Várias features ou uma onda: modo batch, com a política de auto-aceite da skill e concorrência limitada a `min(max-workers, slots disponíveis)` (padrão 3). Apresente o plano consolidado e só dispare os subagentes após um "sim" explícito.
+    - Revisão pré-voo / análise de lacunas de specs existentes: despache workers filhos somente leitura em contexto limpo (sem fork, até `min(max-workers, slots disponíveis)`) por feature/onda para retornar resumo compacto com divergências `arquivo:linha`, lacunas, decisões propostas e itens para aprovação do usuário, sem ler todo o código inline no orquestrador.
 
     Nunca misture features de ondas diferentes no mesmo lote.
 
@@ -82,9 +83,9 @@ Sem PRD não há spec. Se não encontrar um PRD no projeto, pare e oriente o usu
 
 ## Delegação no modo batch
 
-Use a ferramenta `Task` para disparar um subagente por feature, todos na mesma mensagem quando forem paralelizáveis. Cada prompt precisa conter o ID da feature, o caminho do PRD, o idioma resolvido, a instrução de executar os passos 1 a 6 da skill, a política de auto-aceite e a proibição explícita de escrever no roadmap.
+Use a ferramenta `Task` para disparar subagentes em lotes limitados a **`min(max-workers, slots disponíveis no host)`** (padrão **3**), **sempre em contexto limpo sem fork** (`cleanContextParam`, ex.: `fork_turns=none` / `fork` omitido / `sdd_dispatch`). À medida que cada subagente termina, aposente-o e recicle o slot para a próxima feature da fila — nunca dispare sem teto de concorrência nem reutilize um subagente entre features. Cada prompt precisa conter o ID da feature, o caminho do PRD, o idioma resolvido, a instrução de executar os passos 1 a 6 da skill, a política de auto-aceite, a proibição explícita de escrever no roadmap e a instrução de retornar apenas resumo compacto.
 
-Features de fundação (Foundation Features) em projeto greenfield rodam em sequência, uma de cada vez, na ordem da seção 8 do PRD. As demais rodam em paralelo depois delas.
+Features de fundação (Foundation Features) em projeto greenfield rodam em sequência, uma de cada vez, na ordem da seção 8 do PRD. As demais rodam em lotes paralelos limitados depois delas.
 
 Se a ferramenta `Task` não estiver disponível no host atual, gere as specs em sequência você mesmo, avisando o usuário de que o paralelismo não está disponível.
 

@@ -1,6 +1,6 @@
 # SDD Builder para OpenCode
 
-Adaptação do `sdd-builder` 1.5.0 para **OpenCode 2.2.6**, com 13 agentes, seis skills
+Adaptação do `sdd-builder` 1.6.0 para **OpenCode 2.2.6**, com 13 agentes, seis skills
 canônicas, uma skill de adaptação e cinco comandos. Requer Node.js 22+ e Git nos
 projetos que receberão implementação. O workspace neutro de uma solução não exige Git.
 
@@ -50,18 +50,24 @@ preferências. IDs com variante ainda não são aceitos pelo adaptador.
 
 `sdd_dispatch` recebe agente, diretório absoluto e pacote mínimo. `model` é opcional e
 usa `inherit` quando omitido: modelo do pai ou padrão do host quando o pai não o expõe.
-O retorno informa modelo solicitado, resolvido e efetivo; a origem por papel permanece
+O retorno informa modelo solicitado, resolvido, efetivo e **apenas a resposta final
+limitada** do worker (`finalResponse`, `messageCount`, `truncated`), evitando despejar todo
+o histórico `ctx.session.context()` na janela do orquestrador; a origem por papel permanece
 no pacote. Override incompatível sem fallback autorizado retorna bloqueio, inclusive
-sem interação, sem aguardar indefinidamente. Para editar,
-exige `gitRoot` absoluto validado por Git. Sem ele, a sessão nega edição e shell.
-Cada filho tem contexto novo e não delega: o root executa o protocolo de planejamento,
-despacho direto e revisão isolada previsto para hosts sem delegação aninhada.
+sem interação, sem aguardar indefinidamente. Para editar, exige `gitRoot` absoluto validado
+por Git. Sem ele, a sessão nega edição e shell. Cada filho tem contexto limpo e não delega:
+o root executa o protocolo de planejamento, despacho direto e revisão isolada previsto para
+hosts sem delegação aninhada.
 
-Há três slots globais por usuário/máquina, inclusive entre processos. Unidades mutáveis
-no mesmo Git, inclusive worktrees, são serializadas. Conflitos retornam bloqueio para o
-coordenador aguardar os trabalhos ativos. Não há fila nem retry automático.
-O root também deve aguardar writers antes de editar, commitar ou publicar réplicas.
-Locks dos roadmaps e soluções continuam seguindo as skills canônicas.
+Há três slots globais por usuário/máquina, inclusive entre processos, reciclados ao fim de
+cada unidade. Unidades mutáveis no **mesmo worktree** (`gitRoot`) são serializadas por
+padrão (`gitLockScope: 'worktree'`), permitindo que worktrees **distintos** do mesmo
+repositório rodem em paralelo até o teto de slots; operações compartilhadas no nível do
+repositório (`worktree add/remove`, `branch`, `merge`) podem serializar em `--git-common-dir`
+via `gitLockScope: 'repo'`. Conflitos retornam bloqueio para o coordenador aguardar os
+trabalhos ativos. Não há fila nem retry automático. O root também deve aguardar writers
+antes de editar, commitar ou publicar réplicas. Locks dos roadmaps e soluções continuam
+seguindo as skills canônicas.
 
 Cancelamentos interrompem a sessão filha. Se não for possível confirmar seu término,
 os locks são preservados. Para recuperar após crash, consulte os `owner.json` em
@@ -89,10 +95,10 @@ O pacote está preparado para publicação; não foi publicado por esta implemen
 Depois de publicado, a instalação será:
 
 ```bash
-npx --yes opencode-sdd-builder@1.5.0 install --project /caminho/do/projeto --npm
+npx --yes opencode-sdd-builder@1.6.0 install --project /caminho/do/projeto --npm
 ```
 
-`--npm` grava `opencode-sdd-builder@1.5.0`, sem depender do cache temporário do npx.
+`--npm` grava `opencode-sdd-builder@1.6.0`, sem depender do cache temporário do npx.
 Para testar antes da publicação, use `npm pack`, instale o tarball em um diretório
 externo e execute seu binário sem `--npm`, mantendo essa instalação disponível.
 
@@ -140,7 +146,7 @@ do checkout, sem chamar LLMs. Após aprovação, gera o pacote npm e verifica qu
 contém somente o adaptador OpenCode e os recursos SDD necessários.
 
 Baixe o artefato `opencode-sdd-builder-<número-do-build>` na execução do workflow.
-Ele contém `opencode-sdd-builder-1.5.0.tgz` e `SHA256SUMS`, com retenção de 30 dias.
+Ele contém `opencode-sdd-builder-1.6.0.tgz` e `SHA256SUMS`, com retenção de 30 dias.
 O checksum referencia o nome do tarball no mesmo diretório. Em Linux, confira com
 `sha256sum --check SHA256SUMS`; em macOS, com `shasum -a 256 -c SHA256SUMS`.
 
@@ -148,7 +154,7 @@ Para instalar sem clonar o marketplace, extraia o artefato e execute:
 
 ```bash
 # Execute no diretório onde extraiu o artefato do GitHub Actions.
-npm install --prefix "$HOME/.local/share/sdd-builder-opencode" ./opencode-sdd-builder-1.5.0.tgz
+npm install --prefix "$HOME/.local/share/sdd-builder-opencode" ./opencode-sdd-builder-1.6.0.tgz
 node "$HOME/.local/share/sdd-builder-opencode/node_modules/opencode-sdd-builder/dist/cli.js" install --project /caminho/do/projeto
 ```
 

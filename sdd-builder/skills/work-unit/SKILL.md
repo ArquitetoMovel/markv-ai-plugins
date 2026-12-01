@@ -1,9 +1,10 @@
 ---
 name: work-unit
 description: >
-  Executa uma unidade delimitada de implementação, integração, autoria ou execução de
-  testes delegada pelo feature-builder. Define escopo de arquivos, contexto mínimo,
-  dependências e retorno com evidências. Usada pelos especialistas do fluxo SDD.
+  Executa uma unidade delimitada de implementação, integração, autoria, execução de
+  testes ou diagnóstico delegada pelo feature-builder. Define pacote autocontido,
+  janela limpa, escopo de arquivos, retorno limitado e evidências vinculadas ao commit.
+  Usada pelos especialistas do fluxo SDD.
 ---
 
 # Unidade de trabalho SDD
@@ -30,38 +31,49 @@ Execute somente a unidade recebida do `sdd-feature-builder` ou do root da soluç
 despacho direto autorizado acima. Esta skill é o contrato
 dos workers; não execute o fluxo do orquestrador nem carregue a skill `feature-builder`.
 
-## Entrada obrigatória
+## Entrada obrigatória (Pacote Autocontido de Unidade)
 
-- ID da unidade, feature, fase, papel e objetivo verificável.
-- Raiz do projeto e pasta da feature em caminhos absolutos.
+Toda unidade deve receber um **Pacote Autocontido de Unidade (Self-Contained Unit Packet)** contendo:
+
+- ID da unidade (`unit_id`), feature, fase, papel e objetivo verificável.
+- `base_commit` (SHA exato verificado no início da unidade) e `worktree_path` (ou `project_root`) e pasta da feature em caminhos absolutos.
 - `read_files`: arquivos necessários para consulta; `write_files`: lista exata de
-  arquivos que pode criar ou alterar. Lista vazia significa nenhuma edição de fonte.
-- `depends_on`: unidades concluídas das quais esta depende e os contratos estabilizados.
+  arquivos que pode criar ou alterar. Lista vazia (`[]`) significa execução estritamente somente leitura.
+- `depends_on`: unidades concluídas das quais esta depende e os trechos dos contratos estabilizados.
 - Trechos relevantes da spec, passos do plano, casos de teste e critérios de aceite
-  com seus IDs. Sem `tests.md`, expectativas derivadas da estratégia de testes da spec.
+  com seus IDs (`TC`/`AC`). Sem `tests.md`, expectativas derivadas da estratégia de testes da spec.
 - Convenções aplicáveis do projeto e da stack, comandos autorizados, diretório de
-  execução e recursos exclusivos concedidos (build, banco, porta, simulador, fixtures).
+  execução (`cwd`), **timeout explícito** para comandos de build/teste/UI, caminho de
+  saída para logs/artefatos (ex.: `<git-common-dir>/sdd-runs/<run-id>/artifacts/`) e
+  recursos exclusivos concedidos (build, banco, porta, simulador, fixtures).
 - Critério de término, harness, origem do modelo (`default`, `preference` ou `explicit`),
   solicitado (override/preferência ou `inherit` padrão), ID resolvido para despacho,
   fallbacks já autorizados e orçamento de tentativas restante. Programação/integração recebem
-  `implementation-model`; autoria/execução de testes recebem `test-model`.
+  `implementation-model`; autoria/execução de testes e diagnóstico recebem `test-model`.
 
-Se faltar escopo, contrato ou dependência necessária, devolva `blocked` com a informação
+Se faltar escopo, `base_commit`, contrato ou dependência necessária, devolva `blocked` com a informação
 que falta. Não invente uma interface nem amplie o escopo por conta própria.
 
 ## Papéis
 
 | Papel | Responsabilidade | Limite |
 | --- | --- | --- |
-| `implementation` | Implementar o código de produção da unidade conforme o contrato. | Não criar ou modificar testes atribuídos a outro worker. |
-| `integration` | Ajustar contratos, registros, manifestos, migrações ou fixtures compartilhadas. | Só executar na janela exclusiva concedida pelo orquestrador. |
+| `implementation` | Implementar o código de produção da unidade conforme o contrato. | Não criar ou modificar testes atribuídos a outro worker; não editar arquivos fora de `write_files`. |
+| `integration` | Ajustar contratos, registros, manifestos, `.xcodeproj`, wiring de UI/DI/rotas, migrações ou fixtures compartilhadas. | Só executar na janela exclusiva concedida pelo orquestrador. |
 | `test-authoring` | Criar testes rastreáveis aos casos/ACs, inclusive fronteiras e erros previstos. | Editar somente os arquivos de teste autorizados; não corrigir produção. |
-| `test-execution` | Executar comandos e coletar resultados do estado integrado e estável. | Não editar fontes, testes ou snapshots; artefatos gerados ficam nos diretórios autorizados. |
+| `test-execution` | Executar builds/suítes de teste no estado integrado, gravar logs/bundles em disco e fazer parse do resumo. | `write_files: []` — não editar fontes, testes ou snapshots; retornar payload estritamente limitado vinculado ao `tested_commit`. |
+| `diagnostic` | Subpapel somente leitura para pré-checagem de ambiente/toolchain, builds exploratórios, comparações externas e análise de logs/`.xcresult`. | `write_files: []` — não editar arquivos do repositório; gravar saídas verbosas em disco e retornar diagnóstico compacto. |
 
 Autoria não comprova aprovação: um teste escrito fica `pending` até a execução real
 contra a implementação concluída. Não execute testes enquanto algum worker altera os
 arquivos lidos pelo comando. Comandos de build/teste podem gerar caches, relatórios e
 objetos no banco; respeite os recursos reservados mesmo sem editar código.
+
+## Regra Estrita de Janela Limpa e Ciclo de Vida
+
+1. **Janela limpa obrigatória:** toda `work-unit` DEVE iniciar em um contexto vazio/não bifurcado (ex.: `fork_turns=none`, `fork` omitido ou sessão filha limpa do host). Enviar um prompt menor dentro de uma sessão herdada/bifurcada viola este contrato.
+2. **Reciclagem de slot por unidade:** cada worker executa uma única unidade e é aposentado ao concluir para liberar seu slot a um **novo** worker limpo.
+3. **Proibição de reutilização entre features ou papéis:** um worker de `implementation` NÃO PODE ser reutilizado para `test-authoring`, `test-execution`, `diagnostic` nem para outra feature. A única continuação admissível é uma retentativa curta da *mesma unidade exata* quando o host não consegue criar substituto limpo — exigindo registro obrigatório do orquestrador em **Desvios de Orquestração**.
 
 ## Contexto e execução
 
@@ -73,22 +85,34 @@ objetos no banco; respeite os recursos reservados mesmo sem editar código.
 3. Cumpra seu papel. As convenções e comandos da stack são referências, não autorização
    para instalar dependências, rodar a suíte inteira ou formatar arquivos fora do escopo.
    Só execute os comandos concedidos quando os recursos e entradas estiverem estáveis.
-4. Retorne evidências curtas. Em falha, inclua o comando reproduzível e o trecho relevante
-   do erro. Não despeje logs completos ou copie a spec inteira para o retorno.
+4. **Payload de retorno estritamente limitado:** grave logs verbosos e bundles estruturados
+   em disco (no diretório de artefatos concedido) e retorne apenas o resumo estruturado:
+   contagens (`collected/passed/failed/skipped`), tabela `TC -> AC`, **no máximo 30 linhas**
+   de trecho de erro relevante e o caminho exato do artefato/bundle analisado. Não despeje
+   logs completos nem copie a spec inteira para o retorno.
 
 Não carregue PRD completo, histórico do chat, outras fases, roadmap ou instruções de
 orquestração. Não abra novos subagentes. Um contexto novo por unidade evita acumular o
 histórico das outras unidades; retries recebem apenas o contrato e o erro necessários.
 
-## Testes e falhas
+## Testes, timeouts, bundles e falhas
 
 - Use o framework e os comandos existentes no projeto. Preserve os resultados esperados
   de `tests.md`; não enfraqueça asserções, desative casos ou atualize snapshots para
   esconder uma falha. Stubs de serviços só em código de teste, quando autorizados.
+- **Timeouts explícitos obrigatórios:** todo comando de teste, UI test ou build sujeito a
+  travamento DEVE rodar sob timeout explícito (ex.: wrapper de timeout do shell/host ou
+  flag nativa do runner) para falhar rápido com diagnóstico em vez de bloquear um slot.
+- **Parse obrigatório de bundles estruturados:** toda unidade `test-execution` ou
+  `diagnostic` que produzir um bundle estruturado (`.xcresult`, JUnit XML, TRX, relatório
+  de cobertura) DEVE fazer o parse e incluir o resumo (contagens e falhas por teste) antes
+  de concluir. Um bundle gerado em disco mas não analisado **NÃO é evidência válida**.
+- **Vínculo ao commit testado:** registre o SHA exato de `HEAD` (`tested_commit`) no momento
+  da execução dos testes (e se o working tree estava limpo ou com diffs da fase).
 - Falha do produto volta ao especialista de implementação, por meio do orquestrador.
   Falha no teste volta à autoria, em nova unidade com escopo explícito.
-- Informe saída diferente de zero, teste não coletado, caso pulado e recurso ausente
-  separadamente. Zero testes executados não comprova os casos atribuídos.
+- Informe saída diferente de zero, timeout, teste não coletado, caso pulado e recurso
+  ausente separadamente. Zero testes executados não comprova os casos atribuídos.
 - Não declare falha preexistente sem evidência anterior à alteração; o orquestrador
   decide a classificação final e controla o limite de retries entre workers.
 - O worker não escolhe nem troca seu próprio modelo. Repita o modelo informado pelo host
@@ -104,15 +128,18 @@ histórico das outras unidades; retries recebem apenas o contrato e o erro neces
 ```text
 Unidade: <ID> | Feature: <ID> | Fase: <nome> | Papel: <papel>
 Status: completed | blocked | failed
+Worktree/Raiz: <caminho> | Commit base: <SHA> | Commit testado: <SHA ou n/a>
 Harness: <nome>
 Origem do modelo: default | preference | explicit
 Modelo solicitado: <nome/inherit/ID> | Resolvido: <herança ou ID do harness>
 Modelo efetivo: <ID ou não informado pelo host>
 Arquivos criados/modificados: <lista exata ou nenhum>
 Contratos entregues: <assinaturas/exports relevantes>
-Comandos: <diretório, comando, código de saída, resumo ou não executado e motivo>
+Comandos: <diretório, comando, timeout, código de saída, resumo ou não executado e motivo>
+Contagem de testes: <collected/passed/failed/skipped ou n/a>
+Artefatos/logs analisados: <caminhos exatos em disco + status do parse (parsed/n/a) ou nenhum>
 Casos/ACs: <TC -> AC -> arquivo::teste -> passed/failed/skipped/pending>
-Falhas e bloqueios: <reprodução curta e dependência necessária>
+Falhas e bloqueios (≤30 linhas): <reprodução curta, trecho de erro limitado e dependência necessária>
 Desvios: <o que mudou e por quê>
 Pendências para integração: <lista ou nenhuma>
 ```
