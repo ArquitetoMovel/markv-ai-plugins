@@ -12,6 +12,6 @@ try {
     else if (arg === '--npm') npm = true;
     else throw new Error(`Argumento inválido: ${arg}`);
   }
-  const changes = await install(project, { remove: command === 'uninstall', dryRun, packageSource: npm ? 'opencode-sdd-builder@1.5.0' : undefined });
+  const changes = await install(project, { remove: command === 'uninstall', dryRun, packageSource: npm ? 'opencode-sdd-builder@1.6.0' : undefined });
   console.log(changes.join('\n') || 'Instalação já atualizada.');
 } catch (e) { console.error(String(e)); process.exitCode = 1; }

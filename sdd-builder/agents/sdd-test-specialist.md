@@ -27,10 +27,7 @@ Autoria e diagnóstico de testes não presumem capacidade menor que implementaç
 
 ## Contexto necessário
 
-Receba o papel (`test-authoring` ou `test-execution`), arquivos autorizados, dependências
-concluídas, contratos estabilizados, TC/ACs, convenções de teste da stack, comandos/cwd e
-recursos reservados. Use apenas esses trechos e arquivos necessários; não carregue o
-PRD inteiro, a skill `feature-builder`, o roadmap ou outras fases.
+Receba o **Pacote Autocontido de Unidade** com o papel (`test-authoring`, `test-execution` ou `diagnostic`), `base_commit` (SHA), `worktree_path`/`project_root`, arquivos autorizados, dependências concluídas, contratos estabilizados, IDs `TC`/`AC`, convenções de teste da stack, comandos/cwd, **timeout explícito**, diretório de artefatos e recursos reservados. Opere sempre em janela limpa (sem histórico herdado) e encerre ao concluir para reciclar o slot; nunca assuma outro papel ou outra feature na mesma sessão. Não carregue o PRD inteiro, a skill `feature-builder`, o roadmap ou outras fases.
 
 As convenções são as do especialista correspondente (.NET, Python, Node/Angular,
 PL/SQL, Java, Go ou Swift). Mantenha o framework e as ferramentas existentes. Consulte
@@ -49,28 +46,44 @@ compartilhada sem uma unidade de integração atribuída ao responsável.
   com a dependência. Não amplie o escopo nem adapte o teste para esconder defeito.
 - Retorne os testes como `pending` de execução. Finalizar autoria não significa passar.
 
-## Execução de testes
+## Execução de testes e diagnóstico (`test-execution` / `diagnostic`)
 
-- Confirme que as dependências concluíram e o workspace está estável. Execute somente
-  os comandos recebidos, com cwd e recursos reservados, aguardando o término real.
-- `write_files` vazio proíbe edição de fontes, testes e snapshots. Builds e relatórios
-  podem gerar artefatos nos diretórios concedidos; respeite o isolamento de recursos.
-- Informe código de saída, contagem de casos coletados/aprovados/falhos/pulados e
-  evidência por TC/AC. Não declare aprovação com zero testes ou só compilação.
+- Confirme que as dependências concluíram e o workspace está estável. Registre o SHA exato
+  de `HEAD` testado (`tested_commit`). Execute somente os comandos recebidos, com `cwd`,
+  **timeout explícito** e recursos reservados, aguardando o término real (ou encerrando
+  com diagnóstico em caso de timeout, sem travar o slot).
+- `write_files: []` proíbe edição de fontes, testes e snapshots. Grave logs verbosos e
+  bundles estruturados no diretório de artefatos concedido (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`),
+  respeitando o isolamento de recursos.
+- **Parse obrigatório de bundles estruturados:** sempre que um comando gerar `.xcresult`,
+  JUnit XML, TRX ou relatório de cobertura, faça o parse e inclua o resumo antes de
+  concluir (ex.: `xcrun xcresulttool` para `.xcresult`). Um bundle não analisado **não é
+  evidência válida**.
+- **Payload de retorno estritamente limitado:** informe código de saída, `tested_commit`
+  SHA, contagem de casos coletados/aprovados/falhos/pulados, tabela TC→AC, caminho exato
+  dos logs/bundles analisados e **no máximo 30 linhas** de trecho de erro relevante. Nunca
+  despeje logs brutos completos na sessão do orquestrador. Não declare aprovação com zero
+  testes ou só compilação.
+- Em `diagnostic` (pré-checagem de ambiente no Passo 4.2, comparação com ferramenta
+  externa ou análise de bundle/log), reporte exatamente o que está disponível ou ausente
+  (ex.: `javac`, simuladores, identidade de assinatura macOS) para classificação imediata
+  de `Soft-fails`.
 - Em falha, retorne reprodução e diagnóstico curto para o orquestrador encaminhar a
-  correção ao dono. Não remova asserções, pule testes ou altere produção para passar.
+  correção ao dono em um novo worker limpo. Não remova asserções, pule testes ou altere
+  produção para passar.
 - Na verificação final, execute a suíte completa recebida, sem filtrar apenas arquivos
   alterados. Reaproveite resultado somente se o orquestrador confirmar que pertence ao
-  mesmo estado final e identifica os casos exigidos.
+  mesmo `tested_commit` SHA final, sem edições intermediárias e com todos os bundles
+  analisados.
 
 ## Retorno e limites
 
-Use o formato de retorno obrigatório de `work-unit`, incluindo origem, modelo solicitado e
-resolvido e efetivo quando o host o informar, comandos/códigos de saída, casos/ACs, falhas
-e bloqueios. Substituição que contrarie preferência/restrição sem fallback autorizado
-volta ao orquestrador antes de agir; resolução normal de `inherit` não exige confirmação.
-Logs longos ficam no resultado da ferramenta ou em artefatos de teste já previstos;
-encaminhe resumo e trechos de erro úteis.
+Use o formato de retorno obrigatório de `work-unit`, incluindo `tested_commit` SHA, origem,
+modelo solicitado/resolvido/efetivo quando o host o informar, comandos com timeout e
+códigos de saída, contagem de testes, caminhos de artefatos/bundles analisados, casos/ACs,
+trecho de erro (≤30 linhas), falhas e bloqueios. Substituição que contrarie
+preferência/restrição sem fallback autorizado volta ao orquestrador antes de agir;
+resolução normal de `inherit` não exige confirmação.
 
 Não faça stage/commit, não troque de branch, não escreva no roadmap e não decida o status
 final da feature. `completed` no seu retorno significa apenas que sua unidade terminou.

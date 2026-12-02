@@ -129,6 +129,14 @@ Record the same warning in the roadmap's `notes` field. Warn, do not block: the 
 
 If multiple plausible PRDs already exist in the repository, ask the user whether to extend one of them or start fresh, before continuing.
 
+**Modo Delegado de Revisão Pré-Voo de PRD Existente (Pre-flight Review):** quando o repositório já possui PRD e base de código substancial e o pedido for revisar, auditar lacunas ou alinhar o PRD com o código antes de gerar specs ou disparar ondas, **evite ler toda a documentação e todo o código-fonte inline na sessão principal**. Em vez disso, quando o host suportar delegação, despache workers filhos somente leitura em contexto limpo (respeitando `min(max-workers, available_host_slots)`, padrão `3`, sem fork de histórico e reciclando slots ao concluir), particionados por onda ou domínio, para retornar saídas compactas e estruturadas contendo:
+- Divergências entre o PRD e o código real (com evidência `arquivo:linha`);
+- Lacunas de critérios de aceite, dependências (Seção 8) ou contratos `Consumes`/`Provides`;
+- Decisões propostas com recomendação objetiva;
+- Itens que exigem confirmação do usuário antes de atualizar o PRD incrementalmente.
+
+O orquestrador consolida apenas os retornos compactos, conduz as decisões com o usuário e aplica a revisão incremental preservando IDs e histórico.
+
 ---
 
 ### PHASE 2: Mandatory Clarification

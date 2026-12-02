@@ -68,7 +68,7 @@ concessão de slots/Git recebida. Sem pacote, o fluxo single-project permanece i
 
 Implemente a feature a partir de `spec.md` + `plan.md` + `tests.md`. Antes de iniciar, apresente o plano com herança de modelos para programação e testes e aplique overrides opcionais conforme o harness. Sem incompatibilidades, execute autonomamente as fases, delegue aos especialistas, valide, commite, atualize o roadmap e reporte contra os critérios de aceite do PRD.
 
-A execução usa unidades delimitadas: implementação com o especialista da stack e autoria/execução de testes com `sdd-test-specialist`. Leia [Execução por unidades independentes](references/parallel-execution.md) para opções, dependências, despacho e escolha de modelo. Workers usam apenas o contrato da skill [work-unit](../work-unit/SKILL.md), sem carregar este fluxo completo.
+A execução usa unidades delimitadas: implementação e integração compartilhada com o especialista da stack, e autoria, execução de testes e diagnóstico com `sdd-test-specialist` (ou especialista da stack quando específico de toolchain). Leia [Execução por unidades independentes](references/parallel-execution.md) para opções, janela limpa, reciclagem de slots, dependências e despacho, e [Execução por ondas e checkpoint](references/wave-execution.md) para execuções multi-feature/por onda com worktrees, folga de contexto (30%/20%), registro vivo de desvios e histórico em duas camadas. Workers usam apenas o contrato da skill [work-unit](../work-unit/SKILL.md), sem carregar este fluxo completo.
 
 A escolha por harness segue [Plano de execução e escolha de modelos](references/model-selection.md). Todos os perfis herdam o modelo quando não há override nativo; nenhum especialista fixa Sonnet, Sol ou outro provedor. A herança é o padrão documentado para cada papel sem preferência, sem confirmação obrigatória. Um override altera somente o papel informado; o mesmo modelo pode atender a ambos.
 
@@ -79,12 +79,12 @@ Esta é a **etapa 3 da jornada SDD**. No modo single-project, esta skill escreve
 
 Free-form. The skill figures out what was passed. Any combination works:
 
-- A feature identifier: `F09`, `Session Control`, or similar.
+- A feature identifier: `F09`, `Session Control`, or similar — or multiple features / a wave reference (`wave 2`, `F04 F05 F06`), activating the single-project Wave Mode ([wave-execution.md](references/wave-execution.md)).
 - A feature folder: `docs/F09-session-control-file-transfer/`, `./F09/`, etc.
 - A file inside the feature folder: `docs/F09-session-control-file-transfer/spec.md`.
 - A PRD path: `@docs/PRD.md`, `docs/PRD.md`, `@PRD.md`.
 - Extra natural-language instructions appended anywhere (see **Overrides**).
-- Opções por execução: `execution=parallel|sequential`, `max-workers=N`, `implementation-model=inherit|<ID>` e `test-model=inherit|<ID>`, conforme o catálogo do harness. São instruções da skill, não flags de CLI.
+- Opções por execução: `execution=parallel|sequential`, `max-workers=N`, `implementation-model=inherit|<ID>`, `test-model=inherit|<ID>`, `worktrees=auto|on|off` e `save-run-report[=<caminho>]`, conforme o catálogo do harness. São instruções da skill, não flags de CLI.
 
 The skill only needs to locate three files and one reference source:
 
@@ -94,13 +94,13 @@ The skill only needs to locate three files and one reference source:
 
 ## OUTPUT
 
-- **Commits**: one per phase of `plan.md`, on the current branch (no branch creation, no branch switching).
-- **Roadmap update**: the feature's `status` in `docs/prd_map_progress.json` moves to `in-progress` when work starts and to `done` only when Step 8 says the run succeeded.
-- **Chat report** at the end: the feature's acceptance-criteria checklist marked ✓ / ✗ / — against actual test results, plus sections for Deviations, Soft-fails, Pre-existing failures, Overrides applied, Overrides ignored, and Phase status.
-- **Plano inicial**: fases/unidades, harness, concorrência, especialistas e modelos de programação/testes com origem `default`, `preference` ou `explicit`. Mostre o plano e prossiga com os padrões válidos; aguarde somente para resolver incompatibilidades sem fallback autorizado.
-- **Resumo de execução**: modos solicitado/efetivo, unidades por fase, limite de workers, origem e modelos solicitado/resolvido/efetivo para ambos os papéis e fallbacks autorizados. O quadro de unidades fica em memória ou nas tarefas do host.
+- **Commits**: one per phase of `plan.md`, on the current branch in single-feature runs (no branch creation, no branch switching). In single-project Wave Mode with `worktrees=auto|on`, isolated feature worktrees are created from a verified `base_commit`, merged back into the integration branch without switching the main checkout's branch, and removed after convergence.
+- **Roadmap update**: the feature's `status` in `docs/prd_map_progress.json` moves to `in-progress` when work starts and to `done` only when Step 8 says the run succeeded. In Wave Mode, close each feature (Steps 8 and 9) incrementally as it converges — never leave all features open until the end of the session.
+- **Chat report** at the end: the feature's acceptance-criteria checklist marked ✓ / ✗ / — against actual test results, plus sections for Deviations (split into Spec/Code Adaptations and Orchestration Deviations), Soft-fails, Pre-existing failures, Overrides applied, Overrides ignored, Context Headroom/Checkpoints, and Phase status.
+- **Plano inicial**: fases/unidades, harness, capacidades (`workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`), concorrência, worktrees (se aplicável), especialistas e modelos de programação/testes com origem `default`, `preference` ou `explicit`. Mostre o plano e prossiga com os padrões válidos; aguarde somente para resolver incompatibilidades sem fallback autorizado.
+- **Resumo de execução**: modos solicitado/efetivo, unidades por fase, limite de workers, origem e modelos solicitado/resolvido/efetivo para ambos os papéis e fallbacks autorizados.
 
-Não crie artefatos extras de planejamento no projeto alvo: o quadro de unidades e o relatório ficam nas tarefas do host/chat. Além do código, testes, roadmap e commits, comandos podem gerar seus artefatos usuais de build/teste nos diretórios autorizados; não os inclua no commit por padrão.
+**Separação entre artefatos do projeto e estado local da execução:** nunca polua `docs/` ou o histórico Git com rascunhos operacionais, quadros de agendamento ou logs brutos por padrão. O estado operacional não rastreado da execução (Camada 1: `ledger.json`, `checkpoint.md`, `run-summary.md`, `metrics.json` e `artifacts/`) fica em `<git-common-dir>/sdd-runs/<run-id>/` — invisível ao `git status`, compartilhado entre worktrees e **nunca adicionado ao stage Git**. A exportação sanitizada para `docs/sdd-runs/<run-id>/` (ou diretório externo informado) ocorre somente sob ativação explícita de `save-run-report` (Camada 2, ver [wave-execution.md](references/wave-execution.md)). Comandos de build/teste podem gerar seus artefatos usuais nos diretórios autorizados; não os inclua no commit por padrão.
 
 ---
 
@@ -152,6 +152,8 @@ Interpret extra instructions as natural-language overrides on the defaults:
 | `max-workers=3` | `max-workers=2`, "no máximo 2 agentes" |
 | `implementation-model=inherit` | `implementation-model=<ID-disponível>` |
 | `test-model=inherit` | `test-model=<ID-disponível>` |
+| `worktrees=auto` (Wave Mode) | `worktrees=off`, "sem worktrees", `worktrees=on` |
+| Camada 2 desativada (apenas Camada 1 local) | `save-run-report`, `save-run-report=<caminho>` |
 
 For each recognized override, record before/after for the final report's "Overrides applied" section.
 
@@ -161,14 +163,24 @@ Para instruções ambíguas/contraditórias, mantenha o padrão e registre em Ov
 
 Para as opções de execução, aplique a precedência e os fallbacks da [referência](references/parallel-execution.md): proibição explícita de subagentes/paralelismo prevalece; seleção de modelo só vale quando aplicada pelo host. `skip tests` limita a execução por fase, mas não dispensa a verificação final obrigatória do Step 8.
 
-### Step 4: Pre-flight Dependency Check
+### Step 4: Pre-flight Dependency and Environment Check
+
+**4.1 — Feature Dependency Check**
 
 Locate the dependency content in the PRD semantically (typical headings: "Dependency Graph", "Dependencies"; typical shape: a table or list pairing each feature with its prerequisites). For each listed dependency of the target feature, verify it appears implemented in the codebase (look for the characteristic files described in that dependency's own `spec.md` Component Overview, or obvious source-level markers).
 
-- Any dependency missing → **abort before any implementation**. Report: "F<target> depends on F<N>, which is not implemented yet."
-- All dependencies present → proceed to Step 5.
+- Any dependency missing (and not satisfied earlier in the same single-project wave run) → **abort before any implementation**. Report: "F<target> depends on F<N>, which is not implemented yet."
+- All dependencies present → proceed to Step 4.2.
 
-If the PRD has no dependency content, skip this step.
+If the PRD has no dependency content, skip Step 4.1.
+
+**4.2 — Validation Environment Pre-flight Check**
+
+Antes de iniciar a implementação, verifique as toolchains externas, runtimes, simuladores e requisitos de assinatura exigidos pela spec/plano e pelos testes (ex.: `javac`, `python3`, `xcodebuild`, `xcrun simctl list devices available`, identidades de assinatura no macOS via `security find-identity -v -p codesigning`, bancos/serviços locais).
+
+- Delegue essa sondagem como uma unidade rápida somente leitura (`role=diagnostic`, `write_files: []`, contexto limpo) quando exigir múltiplos comandos ou saída verbosa, para manter o orquestrador enxuto.
+- Classifique imediatamente qualquer runtime/toolchain externo indisponível como `Soft-fail` conhecido no plano inicial e no `ledger.json`, evitando descobertas tardias na verificação final.
+- Em projetos Apple/macOS, confirme a configuração de assinatura local antes de disparar XCTest/XCUITest para evitar travamentos indefinidos de runners sem assinatura (veja `sdd-swift-specialist`).
 
 ### Step 5: Stack Detection and Specialist Selection
 
@@ -192,19 +204,25 @@ Rules:
 - **User override:** an explicit "use the X specialist" instruction wins over detection.
 - **Host sem delegação:** inclua a execução inline no plano e aplique a herança padrão conforme `model-selection.md`; não substitua um modelo selecionado apenas emitindo aviso.
 
-Selecione `sdd-test-specialist` para autoria e execução de testes em ambas as modalidades. Unidades `implementation` e `integration` usam `implementation-model`; `test-authoring` e `test-execution` usam `test-model`. Aplique herança aos papéis sem preferência e valide overrides conforme a capacidade real do harness no passo abaixo. Não altere o modelo do orquestrador.
+Selecione `sdd-test-specialist` para autoria, execução de testes e unidades de diagnóstico de validação. Unidades `implementation` e `integration` usam `implementation-model`; `test-authoring`, `test-execution` e `diagnostic` usam `test-model`. Aplique herança aos papéis sem preferência e valide overrides conforme a capacidade real do harness no passo abaixo. Não altere o modelo do orquestrador.
 
 **5.1: Apresentar plano e aplicar a política de modelos**
 
-Siga integralmente [Plano de execução e escolha de modelos por harness](references/model-selection.md). Identifique as capacidades reais do harness e apresente fases, unidades, dependências, paralelismo, validação e modelos por papel. Use `implementation-model=inherit` e `test-model=inherit` quando não houver preferências; consulte catálogo somente para resolver overrides, restrições ou pedido de opções. Não recomende dupla fixa nem modelo mais leve para testes por padrão.
+Siga integralmente [Plano de execução e escolha de modelos por harness](references/model-selection.md). Identifique as capacidades reais do harness — incluindo `workerSlotCap` (slots totais vs. slots de worker), `cleanContextParam`, `contextTelemetry` e `sessionRollover` — e apresente fases, unidades, dependências, paralelismo, uso de worktrees (em modo onda), soft-fails de ambiente do Passo 4.2, validação e modelos por papel. Use `implementation-model=inherit` e `test-model=inherit` quando não houver preferências; consulte catálogo somente para resolver overrides, restrições ou pedido de opções. Não recomende dupla fixa nem modelo mais leve para testes por padrão.
 
 Respeite overrides explícitos e preferências já aceitas no escopo. Um override altera somente o papel informado; o outro continua herdado. Registre a origem por papel e, com valores aplicáveis, mostre o plano e prossiga sem confirmação, inclusive sem interação. Somente uma escolha/preferência incompatível, instruções contraditórias ou restrição não atendida sem fallback autorizado bloqueiam o início; sem interação, retorne o motivo e as alternativas, sem espera indefinida. Não substitua overrides por silêncio ou timeout.
 
-Se não houver seleção por worker, informe a herança efetiva e prossiga sem perguntar quando não houver preferência incompatível. Use execução inline quando permitida; ajuste manual só se necessário para atender uma escolha explícita. Não aplique fallback diferente da escolha aceita sem autorização prévia. Se a delegação aninhada estiver indisponível, mantenha a coordenação na sessão principal quando possível; respeite a decisão de modelos também no fallback inline.
+Se não houver seleção por worker, informe a herança efetiva e prossiga sem perguntar quando não houver preferência incompatível. Use execução inline apenas quando o host não suportar delegação ou quando o usuário a pedir explicitamente; ajuste manual só se necessário para atender uma escolha explícita. Não aplique fallback diferente da escolha aceita sem autorização prévia. Se a delegação aninhada estiver indisponível, mantenha a coordenação na sessão principal quando possível; respeite a decisão de modelos também no fallback inline.
 
-Cada worker recebe o contrato `work-unit`: objetivo, papel, caminhos absolutos, arquivos de leitura/escrita, dependências, recursos, trechos relevantes da spec/plano, TC/ACs, convenções locais e da stack, comandos, critério de término, harness, origem e modelo solicitado/resolvido para aquele papel. Use contexto novo por unidade e o mecanismo nativo de modelo, sem encaminhar PRD completo, roadmap, outras fases ou histórico inteiro do chat. Retornos contêm resumo, caminhos e evidências; só carregue logs extensos quando precisar diagnosticar uma falha.
+**Contrato de Orquestrador Enxuto, Janela Limpa e Reciclagem de Slots:**
 
-Workers não fazem stage/commit, não escrevem no roadmap e não delegam novamente. O orquestrador integra, valida, commita e acompanha o progresso.
+- **Janela limpa obrigatória:** toda `work-unit` DEVE iniciar em contexto vazio/não bifurcado via `cleanContextParam` (ex.: `fork_turns=none`, `fork` omitido ou sessão limpa `sdd_dispatch`). Enviar um prompt menor em sessão com fork viola o contrato.
+- **Reciclagem de slots e proibição de reutilização:** `max-workers` limita slots simultaneamente ativos (`min(max-workers, workerSlotCap)`), não o total de workers criados. Ao concluir uma unidade, aposente o worker e recicle o slot para um **novo** worker limpo. É proibido reutilizar um worker entre features ou entre papéis (`implementation` → `test-authoring` / `test-execution` / `diagnostic`). A única exceção é retentativa curta da *mesma unidade exata* quando o host não consegue criar substituto limpo, exigindo registro imediato em **Desvios de Orquestração**.
+- **Pacote Autocontido de Unidade:** cada worker recebe o contrato `work-unit` completo: `unit_id`, objetivo, papel, `base_commit` (SHA), `worktree_path` (ou `project_root`), `read_files`, `write_files`, dependências e contratos estabilizados, recursos, trechos relevantes da spec/plano, IDs `TC`/`AC`, convenções locais e da stack, comandos/cwd/timeout explícito, diretório de artefatos (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`), critério de término, harness, origem e modelo solicitado/resolvido. Sem encaminhar PRD completo, roadmap, outras fases ou histórico inteiro do chat.
+- **Orquestrador Enxuto:** o orquestrador APENAS planeja, despacha, revisa retornos compactos/diffs direcionados, executa `git` merge/stage/commit, atualiza o roadmap e decide o status final. **Não** edite arquivos compartilhados (`.xcodeproj`, DI wiring, editor shell, routers, cola entre features) inline — despache unidades exclusivas de `integration` ao especialista da stack. **Não** implemente features inline quando houver workers disponíveis; se todos os slots estiverem ocupados, enfileire até liberar slot.
+- **Retorno limitado de testes e diagnósticos:** builds, suítes de teste, comparações externas e diagnósticos de logs/`.xcresult` rodam em workers (`test-execution` / `diagnostic`, `write_files: []`) que gravam logs verbosos em disco e retornam resumo limitado (contagens, tabela TC→AC, ≤30 linhas de erro, caminho do artefato analisado e `tested_commit` SHA). Só abra fatias específicas de log ao decidir uma correção.
+
+Workers não fazem stage/commit, não escrevem no roadmap e não delegam novamente. O orquestrador coordena a integração via unidades exclusivas, confere evidências, commita, mantém o registro vivo (`ledger.json`) e checkpoints (30%/20%) e acompanha o progresso.
 
 ### Step 6: Mark the feature in progress
 
@@ -213,6 +231,10 @@ Após aplicar padrões/overrides e resolver eventuais incompatibilidades do plan
 Do this once, not per phase. Keep the locked window short.
 
 ### Step 7: Execute Phases
+
+> **Modo por Ondas / Multi-Feature (projeto único):** se a invocação incluir múltiplas features ou uma onda, aplique [wave-execution.md](references/wave-execution.md) em conjunto com os subpassos abaixo: isole cada feature em um Git worktree a partir do `base_commit` verificado (`worktrees=auto`, ou sequencial com `worktrees=off`), use dependency gating para enfileirar features dependentes assim que seus contratos estabilizarem (nunca inline), consolide arquivos compartilhados na barreira de integração via unidade exclusiva `integration`, e feche cada feature incrementalmente (Passos 8 e 9) ao convergir.
+
+No início e no fim de cada fase/lote, atualize `<git-common-dir>/sdd-runs/<run-id>/ledger.json` e verifique a folga de contexto conforme [wave-execution.md](references/wave-execution.md): **≤30% livre** → grave/atualize `checkpoint.md`; **≤20% livre** → pare novos despachos, aguarde convergência, atualize checkpoint e acione rollover para nova sessão limpa de orquestrador.
 
 For each phase of `plan.md`, in order:
 
@@ -257,7 +279,7 @@ Missing external dependencies needed only by *tests* (e.g., `OPENAI_API_KEY` una
 
 Discover validation commands at runtime: inspect `package.json` `scripts`, or for non-Node stacks inspect the equivalent (`Makefile`, `pyproject.toml`, `*.csproj`, `pom.xml`, `build.gradle`, `go.mod`, `Cargo.toml`, `vitest.config.*`, `jest.config.*`). The technology specialist knows the canonical commands for its stack — use them. Run the available ones.
 
-Depois que todos os writers retornarem, confira os diffs contra os escopos autorizados e despache unidades `test-execution` com `write_files` vazio e o modelo de testes selecionado. Inclua comandos, cwd e recursos exclusivos. O runner não corrige código: falha em produção volta à implementação; falha no teste volta à autoria. Aguarde cada correção e reexecute os checks afetados e a validação integrada. A contagem de retries pertence à fase e não reinicia ao trocar de worker/modelo.
+Depois que todos os writers retornarem, confira os diffs contra os escopos autorizados e despache novas unidades `test-execution` (janela limpa, `write_files: []`, modelo de testes selecionado). Inclua comandos, `cwd`, **timeout explícito**, diretório de artefatos (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`) e recursos exclusivos. O runner grava logs/bundles em disco, **faz o parse obrigatório** de bundles estruturados (`.xcresult`, JUnit XML, TRX, cobertura) antes de concluir e retorna resumo limitado vinculado ao `tested_commit` SHA. Um bundle não analisado NÃO é evidência válida. O runner não corrige código: falha em produção volta à implementação (em novo worker limpo); falha no teste volta à autoria (em novo worker limpo). Aguarde cada correção e reexecute os checks afetados e a validação integrada. A contagem de retries pertence à fase e não reinicia ao trocar de worker/modelo.
 
 - **Hard fail** = non-zero exit from lint, typecheck, or unit tests, where the failure is attributable to code this run changed. Retry up to the configured limit (default 3). Each retry reads the error, adjusts the code, re-runs. After the limit, abort the whole run and go to Step 8.
 - **Soft fail** = validation cannot execute in this environment (e2e requiring browser/server not present; integration test requiring an external credential not set; suite explicitly marked non-runnable; command not found). Skip, log under `Soft-fails`, proceed.
@@ -304,9 +326,14 @@ Read the spec's Component Overview (or equivalent file-list section) and, for ev
 
 Any missing file, missing export, or missing contract → add to `Missing from spec` in the report. Do NOT claim success if this list is non-empty.
 
-**8.3 — Test-case and AC re-check**
+**8.3 — Test-case and AC re-check (com reconciliação de rodadas fragmentadas)**
 
 For each test case in `tests.md`, confirm a real test implements it and run it fresh right now (not just trusting that it passed in a prior phase). Then, for each acceptance criterion loaded in Step 2, use the traceability table of `tests.md` (falling back to the spec's Testing Strategy) to find the covering test cases. Mark the AC ✓ only if every covering test passes in this final re-check. If a test no longer passes → mark ✗, add to `Regressions`, and do not claim success.
+
+**Reconciliação de rodadas segmentadas:** combinar resultados de múltiplas rodadas de teste (ex.: suíte principal + rodada de retentativa de UI ou plataformas distintas) só é válido quando **todas** as condições abaixo forem verdadeiras:
+1. **Mesmo SHA final:** todas as rodadas combinadas referenciam exatamente o mesmo `tested_commit` SHA de `HEAD` final, com zero edições de código entre elas.
+2. **Parse completo obrigatório:** todo bundle estruturado gerado (`.xcresult`, JUnit XML, TRX, cobertura) foi analisado e resumido antes da decisão; um bundle não analisado **invalida** a rodada e bloqueia `success`.
+3. **Cobertura integral sem falhas abertas:** a união das rodadas cobre 100% dos TC/ACs exigidos sem nenhuma falha em aberto (qualquer fragmentação é registrada em **Desvios de Orquestração**).
 
 Test cases in `tests.md` with no implemented test count as `Missing from spec`. ACs with no covering test remain `—` (no test).
 
@@ -320,7 +347,7 @@ If the environment cannot be brought up in this run, log each skipped smoke chec
 
 The run's final status is determined by this step, not by whether phases committed:
 
-- `success` — full suite green, every Component Overview item present, every test case implemented, every AC's test passes in 8.3, every smoke check passed or soft-failed.
+- `success` — full suite green, every Component Overview item present, every test case implemented, every AC's test passes in 8.3 (with matching final commit SHA and all generated test bundles parsed), every smoke check passed or soft-failed.
 - `completed with regressions` — phases committed but 8.1 or 8.3 uncovered failures that the skill couldn't resolve.
 - `incomplete` — há itens em `Missing from spec` (8.2 ou 8.3), unidades obrigatórias pendentes/bloqueadas ou testes/ACs sem evidência de aprovação no estado final. Registre checks pulados ou indisponíveis em Soft-fails; eles não equivalem a testes aprovados. Smoke checks seguem a exceção explícita de 8.4.
 - `aborted at phase <N>` — run stopped during Step 7 before reaching here.
@@ -341,30 +368,32 @@ Following the `progress-tracker` skill, write the outcome of Step 8.5 to `docs/p
 Append any cross-cutting decision taken during implementation to `decisions`, so later features inherit the context.
 
 No modo single-project, esta skill é a única escritora dos estados de implementação.
+Em execuções multi-feature / por onda, feche cada feature incrementalmente logo após a convergência (nunca acumule todas as features em `in-progress` até o fim da sessão).
 No modo solução, devolve a proposta ao root. Especialistas nunca escrevem neste arquivo;
 os resultados paralelos convergem antes de qualquer atualização do escritor autorizado.
 
 ### Step 10: Final Report
 
-Output the report to chat. Status comes from Step 8.5, never from "I think I finished":
+Persista `run-summary.md` e `metrics.json` na Camada 1 (`<git-common-dir>/sdd-runs/<run-id>/`) e, somente quando `save-run-report` estiver ativo, exporte a cópia sanitizada da Camada 2 (`docs/sdd-runs/<run-id>/` ou diretório informado). Em seguida, output the report to chat. Status comes from Step 8.5, never from "I think I finished":
 
 ```
 Feature F<ID> — <name>
 
 Status: success | completed with regressions | incomplete | aborted at phase <N>
 Phases: <N> committed / <M> total
-Branch: <current-branch>
+Branch: <current-branch> | Final SHA: <HEAD SHA>
 Specialist: <agent used, or "none — implemented inline">
-Execução: <solicitada> → <efetiva> | Workers: <limite solicitado/efetivo>
-Harness: <nome/variante e capacidade de seleção>
+Execução: <solicitada> → <efetiva> | Slots: <totais / workers> | Workers: <limite solicitado/efetivo> | Worktrees: <auto/on/off ou n/a>
+Harness: <nome/variante> | cleanContextParam: <valor> | contextTelemetry: <exposto/heurística> | sessionRollover: <nativo/handoff manual>
 Modelo de programação: <origem: default/preference/explicit> | <solicitado> → <ID resolvido> → <efetivo ou não informado pelo host>
 Modelo de testes: <origem: default/preference/explicit> | <solicitado> → <ID resolvido> → <efetivo ou não informado pelo host>
-Unidades: <ID, fase, papel, dependências, agente, estado, TC/ACs e evidências>
+Contexto e Checkpoint: <folga mínima observada ou heurística> | Camada 1: <git-common-dir>/sdd-runs/<run-id>/ | Camada 2: <caminho ou desativada>
+Unidades: <ID, fase, papel, dependências, agente, worker_id, commit base/testado, estado, TC/ACs e artefatos analisados>
 Fallbacks: <limitação de host/modelo/concorrência ou nenhum>
 Roadmap: <feature> → <new status>
 
 Acceptance Criteria (re-checked in Step 8.3):
-✓ <AC text> (covered by <test case id> / <test name>)
+✓ <AC text> (covered by <test case id> / <test name> @ <SHA>)
 ✗ <AC text> (test failed after <K> retries: <error summary>)
 — <AC text> (no test covers this AC)
 
@@ -381,11 +410,14 @@ Regressions (from Step 8.1 or 8.3):
 ...
 
 Deviations:
+### Adaptações de Spec/Código
 - <what was adapted and why>
+### Desvios de Orquestração
+- <timestamp> | <inline-unit | worker-reuse | missing-clean-fork | fragmented-validation> | <motivo> | Próximo reenfileiramento: <oportunidade>
 ...
 
 Soft-fails:
-- <what was skipped and why, including runtime smoke checks not exercised>
+- <what was skipped and why, including Step 4.2 environment findings and runtime smoke checks not exercised>
 ...
 
 Pre-existing failures:
@@ -414,8 +446,11 @@ If aborted, the report still lists whatever committed phases achieved and clearl
 - Load `tests.md` when present and treat its cases as the implementation contract.
 - Locate AC and dependency content in the PRD semantically, never by fixed section number.
 - Detect the stack and dispatch the matching technology specialist before writing code.
-- Separar implementação, autoria e execução de testes em unidades com contexto mínimo; paralelizar somente quando não há conflito de escrita/leitura ou recurso e as dependências estão concluídas.
-- Apresentar o plano inicial e aplicar herança nos papéis sem preferência; validar overrides conforme o harness e resolver incompatibilidades antes de iniciar. Não perguntar por modelos ausentes nem repetir escolhas válidas.
+- Separar implementação, integração compartilhada, autoria, execução de testes e diagnóstico em unidades com **janela limpa obrigatória** (`cleanContextParam`), pacote autocontido e **reciclagem de slot** ao concluir; paralelizar somente quando não há conflito de escrita/leitura ou recurso e as dependências estão concluídas.
+- Manter o orquestrador enxuto: delegar integrações compartilhadas (`.xcodeproj`, wiring de UI/DI, rotas), builds, testes e diagnósticos a workers com payload de retorno limitado; monitorar folga de contexto (checkpoint ≤30%, rollover ≤20%) e manter o registro vivo em `<git-common-dir>/sdd-runs/<run-id>/`.
+- Executar pré-checagem de ambiente no Passo 4.2, usar timeouts explícitos em runners, exigir parse completo de bundles estruturados e reconciliar rodadas fragmentadas pelo mesmo SHA final no Passo 8.3.
+- Em execuções por onda/multi-feature, fechar cada feature incrementalmente (Passos 8 e 9) ao convergir e limpar worktrees temporários após merge.
+- Apresentar o plano inicial (com capacidades detectadas do host) e aplicar herança nos papéis sem preferência; validar overrides conforme o harness e resolver incompatibilidades antes de iniciar. Não perguntar por modelos ausentes nem repetir escolhas válidas.
 - Aplicar `implementation-model` e `test-model` pela seleção real do host e registrar solicitado/resolvido/efetivo; prompt com nome de modelo não comprova troca.
 - Commit 1 per phase (default), staging only the files that phase touched.
 - Match the project's recent commit-message style.
@@ -433,8 +468,12 @@ If aborted, the report still lists whatever committed phases achieved and clearl
 - Skip Step 8 (Final Verification) or Step 9 (Roadmap Update).
 - Deixar qualquer worker fazer stage/commit, escrever no roadmap, ampliar seu escopo ou despachar outros agentes.
 - Parallelize steps that touch shared files (manifests, DI registration, migrations, global config) or that cross a phase boundary.
+- Reutilizar um worker entre features ou entre papéis (`implementation` → `test-authoring` / `test-execution` / `diagnostic`), ou despachar unidades em sessões bifurcadas quando `cleanContextParam` estiver disponível.
+- Implementar features inline ou editar arquivos compartilhados de integração inline no orquestrador quando houver workers disponíveis; com slots ocupados, enfileire.
+- Tratar um bundle estruturado não analisado (`.xcresult`, JUnit XML, TRX) ou rodadas de SHAs distintos como evidência válida no Passo 8.
+- Deixar múltiplas features abertas em `in-progress` para fechar em lote no fim da sessão, ou incluir `<git-common-dir>/sdd-runs/` em commits Git.
 - Mark a feature `done` when the run ended in regressions, incomplete or aborted.
-- Create or switch branches.
+- Create or switch branches in single-feature runs (in Wave Mode with `worktrees=auto|on`, temporary worktrees are created without switching the main checkout's integration branch and removed after merge).
 - Abort on name/path/type cosmetic divergences.
 - Abort on external dependency missing for a test — soft-fail the test, keep implementing.
 - Use `git add -A` or `git add .`.
@@ -460,7 +499,9 @@ Free-form instructions at the end of the invocation override defaults. Examples:
 - **Execução**: `execution=parallel`, `execution=sequential`, `run everything sequentially`.
 - **Concorrência**: `max-workers=2`, `no máximo 2 agentes` (inteiro positivo; padrão 3).
 - **Modelo de programação**: `implementation-model=inherit` ou ID confirmado no harness. Aplica à implementação e integração, inclusive correções.
-- **Modelo de testes**: `test-model=inherit` ou ID confirmado no harness. Aplica à autoria e execução, inclusive verificação final. Papéis sem preferência usam `inherit` sem pergunta adicional.
+- **Modelo de testes**: `test-model=inherit` ou ID confirmado no harness. Aplica à autoria, execução de testes e diagnóstico, inclusive verificação final. Papéis sem preferência usam `inherit` sem pergunta adicional.
+- **Worktrees (Wave Mode)**: `worktrees=auto` (padrão automático em ondas/múltiplas features), `worktrees=on`, `worktrees=off` / `sem worktrees`.
+- **Relatório sanitizado opt-in (Camada 2)**: `save-run-report` (exporta para `docs/sdd-runs/<run-id>/`) ou `save-run-report=<caminho>`.
 - **External services**: `stub OpenAI`, `assume empty response for missing APIs` — stubs apply ONLY in test code; production modules keep the real call.
 
 Overrides não reconhecidos/contraditórios mantêm o padrão e são registrados em `Overrides ignored`, exceto escolhas de modelo, que seguem a resolução/fallback de `model-selection.md`. A ausência de preferência aplica `inherit`; não autoriza substituir uma escolha explícita nem rotear automaticamente entre modelos.

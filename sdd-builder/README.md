@@ -4,6 +4,8 @@ Plugin de desenvolvimento orientado a spec (SDD), com fluxo de implementação i
 
 Ele conduz o produto do zero até as features implementadas em três etapas encadeadas: PRD com roadmap, specs técnicas por feature e implementação por unidades independentes, com especialistas por tecnologia, herança de modelos por padrão e overrides opcionais para programação e testes por harness. O roadmap `docs/prd_map_progress.json` é a fonte única de verdade sobre o progresso e amarra as três etapas.
 
+Na versão **1.6.0**, o fluxo foi endurecido para execuções longas e por ondas: janelas limpas obrigatórias com reciclagem efêmera de slots por unidade, fronteira de orquestrador enxuto (delegando integrações compartilhadas, builds, testes e diagnósticos com retorno limitado), guardrails de contexto (checkpoint em ≤30% e rollover em ≤20%), modo de execução por ondas em projeto único com worktrees automáticos (`worktrees=auto`) e fechamento incremental, registro vivo de desvios de orquestração com histórico em duas camadas (Camada 1 local em `<git-common-dir>/sdd-runs/<run-id>/` e Camada 2 sanitizada opt-in com `save-run-report`), delegação pré-implementação (revisão de PRD e lacunas de spec) com teto de concorrência em lote no `spec-builder`, pré-checagem de ambiente no Passo 4.2, timeouts explícitos e reconciliação de bundles de teste pelo mesmo SHA final.
+
 Na versão **1.5.0**, o pacote `opencode-sdd-builder` adiciona suporte ao OpenCode 2.2.6,
 com instalador por projeto, agentes adaptados e skills compartilhadas.
 
@@ -118,11 +120,11 @@ Lê o PRD, seleciona as features em `todo` e gera três documentos por feature e
 - `plan.md`, o plano de implementação em fases
 - `tests.md`, a especificação de casos de teste com rastreabilidade até os critérios de aceite do PRD
 
-Os documentos saem no **mesmo idioma do PRD**, lido do campo `lang` do roadmap. O modo batch gera uma onda inteira em paralelo, com auto-aceite das recomendações, e nunca mistura features de ondas diferentes.
+Os documentos saem no **mesmo idioma do PRD**, lido do campo `lang` do roadmap. O modo batch gera uma onda inteira em lotes paralelos limitados a `min(max-workers, slots disponíveis)` (padrão 3) em contextos limpos, com auto-aceite das recomendações, e nunca mistura features de ondas diferentes. Quando PRD e specs já existem, revisões pré-voo e análises de lacunas também podem ser delegadas a workers filhos somente leitura em janela limpa.
 
 ### Etapa 3: implementação (`sdd-feature-builder` e especialistas)
 
-Apresenta o plano e inicia com os modelos herdados do host, sem exigir escolha ou confirmação de modelos. Overrides opcionais alteram somente o papel informado. Implementa a feature fase a fase, com um commit por fase, e atualiza o roadmap ao final.
+Apresenta o plano (incluindo capacidades detectadas do host: `workerSlotCap`, `cleanContextParam`, `contextTelemetry` e `sessionRollover`) e inicia com os modelos herdados do host, sem exigir escolha ou confirmação de modelos. Overrides opcionais alteram somente o papel informado. Executa a pré-checagem de ambiente (Passo 4.2), implementa a feature fase a fase — ou múltiplas features/ondas em projeto único via Wave Mode (`worktrees=auto`, barreira de integração e fechamento incremental) — com um commit por fase e atualiza o roadmap ao convergir.
 
 O agente detecta a stack e despacha o especialista correspondente:
 
@@ -136,11 +138,11 @@ O agente detecta a stack e despacha o especialista correspondente:
 | Go | `sdd-go-specialist` |
 | Swift, SwiftUI | `sdd-swift-specialist` |
 
-Cada fase é dividida em unidades com objetivo, arquivos permitidos, dependências e critério de término. Especialistas implementam o código; o `sdd-test-specialist` escreve e executa os testes em unidades separadas. Cada worker recebe apenas os trechos de spec/plano, contratos, casos de teste e convenções necessários ao trabalho, em contexto próprio. Os especialistas carregam a skill curta `work-unit`, sem carregar o fluxo completo do orquestrador.
+Cada fase é dividida em unidades autocontidas (`base_commit`, `worktree_path`, `read_files`, `write_files`, contratos, `TC`/`AC`, comandos/cwd/timeout e recursos). Especialistas implementam produção e executam unidades exclusivas de `integration` para arquivos compartilhados (`.xcodeproj`, DI/UI wiring, rotas, manifestos); o `sdd-test-specialist` conduz autoria, execução de testes e diagnósticos (`write_files: []`). Toda unidade inicia em **janela limpa sem fork** (`cleanContextParam`), aposenta o worker ao concluir para reciclar o slot e nunca reutiliza um worker entre features ou papéis. Os especialistas carregam a skill curta `work-unit`, sem carregar o fluxo completo do orquestrador.
 
-Unidades da mesma fase rodam em paralelo somente quando não há conflito entre seus arquivos de escrita/leitura nem disputa por banco, build, simulador ou outros recursos. Manifestos, registros DI, configuração global, rotas, migrações, contratos e fixtures compartilhados são ajustados em janelas exclusivas. A autoria de testes pode acompanhar a implementação se depender apenas de contratos estáveis; a execução aguarda o código e os testes prontos.
+Unidades da mesma fase rodam em paralelo somente quando não há conflito entre seus arquivos de escrita/leitura nem disputa por banco, build, simulador ou outros recursos. Com todos os slots ocupados, unidades/features aguardam na fila — nunca caem em implementação inline no orquestrador. Builds, testes e diagnósticos gravam logs verbosos e bundles (`.xcresult`, JUnit XML, TRX) em `<git-common-dir>/sdd-runs/<run-id>/artifacts/`, fazem parse obrigatório do bundle e retornam resumo estritamente limitado (≤30 linhas de erro) vinculado ao `tested_commit` SHA.
 
-Depois que todos os writers terminam, o orquestrador confere as alterações e delega a validação conjunta. Ao final da feature, delega a suíte completa, confere o Component Overview e as evidências de cada critério de aceite, e só marca `done` se a verificação passar. Stage, commits e roadmap continuam com um único responsável.
+O orquestrador acompanha a folga de contexto (checkpoint durável em ≤30% livre; rollover para nova sessão limpa em ≤20% livre), mantém o registro vivo de unidades e **Desvios de Orquestração** na Camada 1 local (`<git-common-dir>/sdd-runs/<run-id>/`, invisível ao `git status` e compartilhada entre worktrees) e só exporta um relatório sanitizado (Camada 2, `docs/sdd-runs/<run-id>/`) quando `save-run-report` for ativado. Na verificação final, rodadas segmentadas só podem ser combinadas se todas referenciarem exatamente o mesmo SHA final e todos os bundles estiverem analisados. Stage, commits e roadmap continuam com um único responsável.
 
 ### Plano inicial e política de modelos
 
@@ -181,7 +183,9 @@ atual, inclusive retries e verificação final.
 | `execution=sequential` | Opcional | Mantém um worker por vez, preservando papéis e contextos. |
 | `max-workers=N` | `3` | Limita todos os workers ativos aos slots disponíveis no host. Inteiro positivo. |
 | `implementation-model=<ID>` ou `implementation-model=inherit` | `inherit` | Modelo de implementação, integração e correções. |
-| `test-model=<ID>` ou `test-model=inherit` | `inherit` | Modelo de autoria e execução de testes, inclusive validação final. |
+| `test-model=<ID>` ou `test-model=inherit` | `inherit` | Modelo de autoria, execução de testes e diagnóstico, inclusive validação final. |
+| `worktrees=auto\|on\|off` | `auto` | Em ondas/múltiplas features (projeto único), cria worktree por feature automaticamente (`off` serializa na branch atual). |
+| `save-run-report[=<caminho>]` | desativado | Exporta relatório sanitizado da Camada 2 para `docs/sdd-runs/<run-id>/` ou diretório externo informado. |
 
 Pedido comum, sem pergunta de modelos:
 
@@ -313,7 +317,8 @@ sdd-builder/
     │   ├── SKILL.md
     │   └── references/
     │       ├── parallel-execution.md
-    │       └── model-selection.md
+    │       ├── model-selection.md
+    │       └── wave-execution.md
     ├── work-unit/SKILL.md
     └── progress-tracker/SKILL.md
 ```

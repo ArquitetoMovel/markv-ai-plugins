@@ -57,18 +57,41 @@ swift build
 swift test
 ```
 
-Em projeto Xcode, descubra o esquema antes de rodar, em vez de adivinhar:
+Em projeto Xcode, execute primeiro a **pré-checagem de ambiente e assinatura** antes de rodar testes — especialmente no macOS, onde rodar XCTest/XCUITest sem assinatura local válida pode travar indefinidamente antes de o test runner conectar:
 
 ```bash
 xcodebuild -list
 xcrun simctl list devices available
-xcodebuild -scheme "<Esquema>" -destination 'platform=iOS Simulator,name=<Dispositivo>' build
-xcodebuild -scheme "<Esquema>" -destination 'platform=iOS Simulator,name=<Dispositivo>' test
+security find-identity -v -p codesigning
+```
+
+- **Assinatura local no macOS:** se não houver identidade de assinatura válida ou o destino macOS usar assinatura ad-hoc incompatível com o host de testes, configure explicitamente as build settings de assinatura compatíveis do projeto (ou sinalize a limitação de assinatura no Passo 4.2) em vez de disparar `xcodebuild test` sem assinatura e aguardar indefinidamente.
+- **Timeouts explícitos e `-resultBundlePath`:** rode todo `xcodebuild test` com timeout explícito (ex.: `-test-timeouts-enabled YES -default-test-execution-time-allowance 60` aliado ao timeout do shell/host) e direcione o resultado para um caminho organizado sob os artefatos da execução (`<git-common-dir>/sdd-runs/<run-id>/artifacts/<feature>-<destino>-<sha>.xcresult`), gravando o stdout/stderr verboso em `.log` no mesmo diretório:
+
+```bash
+xcodebuild -scheme "<Esquema>" \
+  -destination 'platform=iOS Simulator,name=<Dispositivo>' \
+  build
+
+xcodebuild -scheme "<Esquema>" \
+  -destination 'platform=iOS Simulator,name=<Dispositivo>' \
+  -test-timeouts-enabled YES \
+  -default-test-execution-time-allowance 60 \
+  -resultBundlePath "<artefatos>/<feature>-<destino>-<sha>.xcresult" \
+  test
+```
+
+- **Parse obrigatório com `xcrun xcresulttool`:** após gerar qualquer `.xcresult`, extraia o resumo estruturado antes de encerrar a unidade e inclua contagens, falhas e caminho do bundle no retorno (um `.xcresult` não analisado NÃO conta como evidência válida):
+
+```bash
+xcrun xcresulttool get test-results summary --path "<artefatos>/<feature>-<destino>-<sha>.xcresult"
 ```
 
 Se o projeto tiver SwiftFormat ou SwiftLint configurados, rode também `swiftformat --lint .` e `swiftlint`. Ferramenta ausente é soft-fail, não falha dura.
 
 A cadeia de ferramentas de build da Apple só existe em macOS com Xcode instalado. Em ambiente sem `xcodebuild` ou sem simulador disponível, faça soft-fail do build e dos testes e diga isso claramente no retorno, sem alegar que a fase está validada.
+
+**Integração compartilhada (`.xcodeproj` / `project.yml`):** alterações no registro de arquivos do projeto Xcode ou wiring compartilhado de app/views pertencem a uma unidade exclusiva de `integration` delegada a este especialista, nunca a edições inline no orquestrador.
 
 ## Formato do retorno ao orquestrador
 

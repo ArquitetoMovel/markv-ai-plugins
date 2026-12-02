@@ -15,7 +15,7 @@ test('instalação JSONC, repetição, atualização e remoção preservam confi
   assert.match(config, /configuração pessoal/);
   assert.match(config, /"outro"/);
   assert.deepEqual(await install(root), []);
-  await install(root, { packageSource: 'opencode-sdd-builder@1.5.0' });
+  await install(root, { packageSource: 'opencode-sdd-builder@1.6.0' });
   await install(root, { remove: true });
   assert.equal((await readdir(join(root, '.opencode/agents'))).length, 0);
   const result = await readFile(join(root, 'opencode.jsonc'), 'utf8');

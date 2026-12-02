@@ -71,12 +71,19 @@ Próximo passo sugerido: gerar as specs da onda 3 (F06, F07)
 | --- | --- | --- |
 | Sem PRD | 1 | `sdd-prd-builder` |
 | PRD presente, roadmap ausente | 1 parcial | `sdd-prd-builder`, apenas para derivar o roadmap do PRD existente |
+| PRD ou specs existentes precisando de revisão/auditoria de lacunas | Pré-voo | Workers filhos somente leitura em contexto limpo (via `sdd-prd-builder` / `sdd-spec-builder` em modo de análise de lacunas), retornando resumo compacto antes de alterar docs ou iniciar ondas |
 | Roadmap com features em `todo` e sem spec | 2 | `sdd-spec-builder` |
-| Feature com `spec.md`, `plan.md` e `tests.md` prontos | 3 | `sdd-feature-builder` |
-| Feature em `in-progress` com nota de falha | 3 | `sdd-feature-builder`, informando que é uma retomada |
+| Feature ou onda com `spec.md`, `plan.md` e `tests.md` prontos | 3 | `sdd-feature-builder` (modo single-feature ou Wave Mode com `worktrees=auto`) |
+| Feature em `in-progress` com nota de falha ou checkpoint ativo | 3 | `sdd-feature-builder`, informando que é uma retomada (apontando `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` quando existir) |
 | Todas as features em `done` | fim | Reportar conclusão e sugerir revisar o PRD para novas features |
 
-Regra de onda: na etapa 2, prefira gerar as specs de uma onda inteira de cada vez, usando o modo batch do `spec-builder`. Nunca misture features de ondas diferentes no mesmo lote, porque cada onda enriquece o código que a próxima observa.
+Regra de onda: na etapa 2, prefira gerar as specs de uma onda inteira de cada vez, usando o modo batch do `spec-builder` com teto de concorrência `min(max-workers, slots disponíveis)` (padrão 3) e janelas limpas. Nunca misture features de ondas diferentes no mesmo lote, porque cada onda enriquece o código que a próxima observa. Na etapa 3, ao implementar múltiplas features ou uma onda em projeto único, aplique o Wave Mode de `feature-builder` (`references/wave-execution.md`): worktrees por feature por padrão (`worktrees=auto`), barreira de integração via unidade exclusiva `integration` e fechamento incremental por feature/onda.
+
+## Orquestrador enxuto, pré-voo delegado e folga de contexto
+
+- **Delegação pré-implementação:** ao revisar um PRD existente ou auditar lacunas de spec antes de iniciar ondas, **não** leia toda a documentação e o código-fonte inline no chat principal; delegue a análise por onda/feature a workers filhos somente leitura em contexto limpo (sem fork de histórico) para receber saídas compactas (divergências `arquivo:linha`, lacunas, decisões propostas e itens para aprovação).
+- **Fronteira de Orquestrador Enxuto:** na etapa 3 (mesmo quando assumir `feature-builder` na sessão atual por falta de delegação aninhada), planeje, despache workers limpos reciclando slots por unidade, revise retornos compactos, execute `git` merge/stage/commit e atualize o roadmap. Delegue integrações compartilhadas (`.xcodeproj`, DI/UI wiring), builds, testes e diagnósticos a workers — nunca implemente features ou integrações inline havendo workers disponíveis.
+- **Guardrails de contexto (30%/20%):** acompanhe a folga de contexto a cada lote/fase; em **≤30% livre**, persista checkpoint em `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md`; em **≤20% livre**, interrompa novos despachos, aguarde convergência, atualize o checkpoint e acione rollover para nova sessão limpa.
 
 ## Delegação
 
@@ -86,7 +93,7 @@ Invoque o subagente com a ferramenta `Task`, informando sempre:
 - O caminho absoluto do PRD e do roadmap
 - O escopo exato da tarefa (qual feature, qual onda)
 - A instrução de reportar de volta os caminhos gerados
-- As preferências do usuário sem perda: na etapa 3, encaminhe `execution`, `max-workers`, `implementation-model`, `test-model`, escolhas já aceitas e os demais overrides
+- As preferências do usuário sem perda: na etapa 3, encaminhe `execution`, `max-workers`, `implementation-model`, `test-model`, `worktrees`, `save-run-report`, escolhas já aceitas e os demais overrides
 
 No modo single-project, na etapa 3, apresente o plano com `inherit` nos papéis sem preferência e prossiga sem confirmação. Preserve overrides e preferências já aceitos; consulte catálogo somente quando necessário. Se houver incompatibilidade sem fallback autorizado e o subagente não puder interagir, resolva-a na sessão principal. Sem interação, retorne bloqueio claro apenas para essa incompatibilidade.
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { registerDispatch, acquire } from '../dist/runtime.js';
+import { registerDispatch, acquire, summarizeContext } from '../dist/runtime.js';
 import { randomUUID } from 'node:crypto';
 function harness(overrides = {}) {
   const tools = new Map(), calls = [];
@@ -107,4 +107,61 @@ test('mesmo Git serializa diretórios distintos e libera a concessão', async t 
   finally { unblock(); await call; }
   const next = harness(); await registerDispatch(next.ctx);
   await next.tools.get('sdd_dispatch').execute({ ...input, directory: root, gitRoot: root }, context());
+});
+test('retorno do worker envia apenas resposta final limitada, sem despejar histórico completo', async () => {
+  const verboseLog = 'X'.repeat(15000);
+  const h = harness({
+    context: async () => [
+      { type: 'user', content: [{ type: 'text', text: 'pacote gigante de entrada' }] },
+      { type: 'assistant', content: [{ type: 'reasoning', text: 'raciocínio interno' }, { type: 'tool', name: 'bash', state: { status: 'completed', content: [{ type: 'text', text: verboseLog }] } }] },
+      { type: 'assistant', content: [{ type: 'text', text: 'Unidade: U1 | Status: completed | Resumo compacto.' }] },
+    ],
+  });
+  await registerDispatch(h.ctx);
+  const result = JSON.parse((await h.tools.get('sdd_dispatch').execute(input, context())).content);
+  assert.equal(result.messages, undefined);
+  assert.equal(result.messageCount, 3);
+  assert.equal(result.truncated, false);
+  assert.equal(result.finalResponse, 'Unidade: U1 | Status: completed | Resumo compacto.');
+  const truncated = summarizeContext([{ type: 'assistant', content: [{ type: 'text', text: verboseLog }] }], 100);
+  assert.equal(truncated.truncated, true);
+  assert.ok(truncated.finalResponse.includes('truncado pelo adaptador SDD'));
+  assert.ok(truncated.finalResponse.length < 250);
+});
+test('worktrees distintos do mesmo repositório executam em paralelo e gitLockScope=repo serializa operações compartilhadas', async t => {
+  const { mkdtemp, rm, realpath, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'sdd wt ')));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const mainRepo = join(base, 'main');
+  const wtA = join(base, 'wt-a');
+  const wtB = join(base, 'wt-b');
+  execFileSync('git', ['init', '--quiet', mainRepo]);
+  await writeFile(join(mainRepo, 'README.md'), 'init\n');
+  execFileSync('git', ['-C', mainRepo, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'add', 'README.md']);
+  execFileSync('git', ['-C', mainRepo, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '--quiet', '-m', 'init']);
+  execFileSync('git', ['-C', mainRepo, 'worktree', 'add', '--quiet', '-b', 'feat-a', wtA]);
+  execFileSync('git', ['-C', mainRepo, 'worktree', 'add', '--quiet', '-b', 'feat-b', wtB]);
+  let unblockA; const waitingA = new Promise(r => unblockA = r);
+  let startedA; const readyA = new Promise(r => startedA = r);
+  const hA = harness({ wait: async () => { startedA(); await waitingA; } }); await registerDispatch(hA.ctx);
+  const callA = hA.tools.get('sdd_dispatch').execute({ ...input, directory: wtA, gitRoot: wtA }, context());
+  await readyA;
+  try {
+    // Worktree B deve executar em paralelo com worktree A (escopo padrão: worktree)
+    const hB = harness(); await registerDispatch(hB.ctx);
+    const resB = JSON.parse((await hB.tools.get('sdd_dispatch').execute({ ...input, directory: wtB, gitRoot: wtB }, context())).content);
+    assert.equal(resB.outcome, 'succeeded');
+  } finally { unblockA(); await callA; }
+  // Escopo repo serializa operações compartilhadas entre worktrees distintos do mesmo repositório
+  let unblockRepo; const waitingRepo = new Promise(r => unblockRepo = r);
+  let startedRepo; const readyRepo = new Promise(r => startedRepo = r);
+  const hRepo1 = harness({ wait: async () => { startedRepo(); await waitingRepo; } }); await registerDispatch(hRepo1.ctx);
+  const callRepo1 = hRepo1.tools.get('sdd_dispatch').execute({ ...input, directory: wtA, gitRoot: wtA, gitLockScope: 'repo' }, context());
+  await readyRepo;
+  try {
+    const hRepo2 = harness(); await registerDispatch(hRepo2.ctx);
+    await assert.rejects(hRepo2.tools.get('sdd_dispatch').execute({ ...input, directory: wtB, gitRoot: wtB, gitLockScope: 'repo' }, context()), /ocupado/);
+  } finally { unblockRepo(); await callRepo1; }
 });
