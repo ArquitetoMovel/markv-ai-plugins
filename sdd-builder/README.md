@@ -1,6 +1,6 @@
 # sdd-builder-plugin
 
-Plugin de desenvolvimento orientado a spec (SDD), com fluxo de implementação independente do provedor de LLM. A escolha de modelos se adapta ao harness da sessão: **Codex**, **Claude Code**, **Cursor**, **Antigravity**, **Copilot** ou outro ambiente que carregue as skills e forneça as ferramentas necessárias. Os manifests de distribuição existentes atendem Claude Code, Copilot CLI e Cursor. A adaptação [OpenCode 2.2.6](opencode/README.md) inclui pacote TypeScript, instalador por projeto e distribuição npm preparada.
+Plugin de desenvolvimento orientado a spec (SDD), com fluxo de implementação independente do provedor de LLM. A escolha de modelos se adapta ao harness da sessão: **Codex**, **Claude Code**, **Cursor**, **Antigravity**, **Copilot** ou outro ambiente que carregue as skills e forneça as ferramentas necessárias. O plugin oferece empacotamento e suporte a **5 hosts**: **Claude Code**, **Cursor**, **GitHub Copilot CLI**, **OpenCode 2.2.6** e **Antigravity CLI**. Os manifests de distribuição atendem Claude Code, Cursor, GitHub Copilot CLI e Antigravity CLI (com perfis dedicados em `antigravity-agents/` e utilitário determinístico de sincronização/exportação), enquanto a adaptação [OpenCode 2.2.6](opencode/README.md) inclui pacote TypeScript, instalador por projeto e distribuição npm preparada.
 
 Ele conduz o produto do zero até as features implementadas em três etapas encadeadas: PRD com roadmap, specs técnicas por feature e implementação por unidades independentes, com especialistas por tecnologia, herança de modelos por padrão e overrides opcionais para programação e testes por harness. O roadmap `docs/prd_map_progress.json` é a fonte única de verdade sobre o progresso e amarra as três etapas.
 
@@ -124,7 +124,7 @@ Os documentos saem no **mesmo idioma do PRD**, lido do campo `lang` do roadmap. 
 
 ### Etapa 3: implementação (`sdd-feature-builder` e especialistas)
 
-Apresenta o plano (incluindo capacidades detectadas do host: `workerSlotCap`, `cleanContextParam`, `contextTelemetry` e `sessionRollover`) e inicia com os modelos herdados do host, sem exigir escolha ou confirmação de modelos. Overrides opcionais alteram somente o papel informado. Executa a pré-checagem de ambiente (Passo 4.2), implementa a feature fase a fase — ou múltiplas features/ondas em projeto único via Wave Mode (`worktrees=auto`, barreira de integração e fechamento incremental) — com um commit por fase e atualiza o roadmap ao convergir.
+Apresenta o plano (incluindo capacidades detectadas do host: `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry` e `dynamicSubagentFallback`) e inicia com os modelos herdados do host, sem exigir escolha ou confirmação de modelos. Overrides opcionais alteram somente o papel informado. Executa a pré-checagem de ambiente (Passo 4.2), implementa a feature fase a fase — ou múltiplas features/ondas em projeto único via Wave Mode (`worktrees=auto`, barreira de integração e fechamento incremental) — com um commit por fase e atualiza o roadmap ao convergir.
 
 O agente detecta a stack e despacha o especialista correspondente:
 
@@ -230,6 +230,23 @@ economia sem medição de custo total, tempo, retrabalho e qualidade. Roteamento
 entre modelos exige política previamente aceita no escopo, com limites e fallbacks.
 O contrato completo está em [Modelos por harness](skills/feature-builder/references/model-selection.md).
 
+### Protocolo oficial de fallback `define_subagent`
+
+Para hosts com registro próprio de ferramentas (como o **Antigravity CLI**), o orquestrador detecta e registra as capacidades `subagentToolRegistry` e `dynamicSubagentFallback` no **Plano Inicial**, no `ledger.json`, no `checkpoint.md` e no **Relatório Final**:
+
+- **Acionamento por erro de registro**: se o despacho de um subagente pré-definido falhar com `unknown component: tool ... not found in registry`, o orquestrador **não degrada para execução inline** quando `define_subagent` estiver disponível. Em vez disso, define dinamicamente o especialista na sessão usando o mesmo contrato `work-unit`, preservando `model: inherit`, janela limpa sem fork, teto de concorrência `min(max-workers, workerSlotCap)` e o escopo de `EnableWriteTools` por papel (`true` para implementação, integração e autoria de testes; `false` para diagnóstico e revisões somente leitura).
+- **Rastreabilidade do desvio**: cada acionamento desse mecanismo é registrado como `tool-registry-fallback` na seção **Desvios de Orquestração** (Camada 1 local e Relatório Final).
+- **Quando `define_subagent` estiver indisponível**:
+  - Em **single-project**, aplica-se degradação controlada explícita (registrada nos desvios), mantendo a separação lógica por unidade e a validação final vinculada ao SHA.
+  - Em **`mode=solution`**, a execução inline nunca simula isolamento: o orquestrador marca o despacho como `blocked` e entrega um handoff estruturado para execução em nova sessão isolada.
+
+### Salvaguardas Apple/Xcode
+
+Em projetos Swift/Xcode e macOS, o fluxo aplica duas salvaguardas determinísticas para evitar rebuilds redundantes e falsos negativos ambientais:
+
+- **`-derivedDataPath` explícito e compartilhado**: comandos `xcodebuild` de `build`/`build-for-testing` e `test-without-building` recebem o mesmo `-derivedDataPath` explícito (por exemplo, sob o diretório de artefatos da rodada), garantindo reutilização do `.xctestrun` e dos binários compilados para o mesmo `tested_commit`.
+- **Pré-checagem macOS no Passo 4.2**: antes de disparar testes de interface, o ambiente é sondado quanto a bloqueios de sessão/GUI (`LocalAuthentication Code=-4` e `elementWindow < shield`). Quando detectados, `XCUITest` é classificado como `Soft-fail` ambiental, preservando a distinção entre indisponibilidade do host gráfico e falha funcional do código.
+
 ## Roadmap de progresso
 
 `docs/prd_map_progress.json` acompanha cada feature nos status `todo`, `in-progress` e `done`.
@@ -284,10 +301,11 @@ Escrita concorrente é evitada por contrato, não por sorte: cada etapa tem um �
 
 ```text
 sdd-builder/
-├── .claude-plugin/plugin.json      # Manifest Claude Code
-├── .cursor-plugin/plugin.json      # Manifest Cursor
-├── plugin.json                     # Manifest Copilot CLI (raiz)
-├── agents/                         # Agentes para Claude Code e Cursor (*.md)
+├── .claude-plugin/plugin.json         # Manifest Claude Code
+├── .cursor-plugin/plugin.json         # Manifest Cursor
+├── .antigravity-plugin/plugin.json    # Manifest Antigravity CLI
+├── plugin.json                        # Manifest Copilot CLI (raiz)
+├── agents/                            # Agentes canônicos para Claude Code e Cursor (*.md)
 │   ├── sdd-builder.md
 │   ├── sdd-solution-builder.md
 │   ├── sdd-prd-builder.md
@@ -301,9 +319,16 @@ sdd-builder/
 │   ├── sdd-java-specialist.md
 │   ├── sdd-go-specialist.md
 │   └── sdd-swift-specialist.md
-├── copilot-agents/                 # Agentes para Copilot CLI (*.agent.md)
-├── docs/validation-solution.md     # Cenários de validação multiprojeto
-└── skills/                         # Skills compartilhadas entre as 3 plataformas
+├── copilot-agents/                    # Agentes para Copilot CLI (*.agent.md)
+├── antigravity-agents/                # 13 perfis Antigravity sem campo tools: Claude Code (gerados deterministicamente)
+├── opencode/                          # Adaptador TypeScript e instalador para OpenCode 2.2.6
+├── scripts/
+│   └── antigravity_packaging.py       # Sincronização, exportação de bundle e validação multi-host
+├── tests/
+│   ├── test_packaging.py              # Testes determinísticos de empacotamento e exportação Antigravity
+│   └── test_contracts.py              # Testes de contratos multi-host, fallback e salvaguardas
+├── docs/validation-solution.md        # Cenários de validação multiprojeto
+└── skills/                            # Skills compartilhadas entre os 5 hosts
     ├── solution-builder/
     │   ├── SKILL.md
     │   └── references/
@@ -361,3 +386,36 @@ Consulte [instalação e uso](opencode/README.md). No diretório `sdd-builder/op
 execute `npm ci`, `npm run build` e `node dist/cli.js install --project /caminho/do/projeto`.
 Depois reabra o OpenCode e use `/sdd`. A publicação npm e a homologação completa com
 provedores LLM são etapas separadas.
+
+### Antigravity CLI
+
+Os 13 perfis em `antigravity-agents/` são gerados deterministicamente a partir de `agents/`, preservando o corpo Markdown byte-a-byte e removendo o campo `tools:` do Claude Code (evitando falhas de registro de ferramentas no host).
+
+1. **Manutenção após alterar agentes canônicos em `agents/`**:
+
+```bash
+python3 sdd-builder/scripts/antigravity_packaging.py --sync-agents
+```
+
+2. **Exportação e instalação do bundle Antigravity**:
+
+```bash
+python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force
+```
+
+Você pode informar qualquer diretório de destino desejado. Sem a flag `--force`, o script recusa sobrescrever um destino existente retornando o código de erro `AGY002` (proteção contra sobrescrita acidental). O bundle exportado reúne `plugin.json` (de `.antigravity-plugin/plugin.json`), `agents/` (os 13 perfis de `antigravity-agents/`), `skills/` e `README.md`.
+
+## Verificação determinística multi-host
+
+Após alterar manifests, agentes, skills ou contratos, execute as verificações determinísticas abaixo a partir da raiz do repositório:
+
+```bash
+# Suíte Python de empacotamento Antigravity e contratos multi-host
+python3 -m unittest discover -s sdd-builder/tests -v
+
+# Auditoria determinística de manifests, metadados e paridade de agentes entre os hosts
+python3 sdd-builder/scripts/antigravity_packaging.py --check --json
+
+# Checagem de tipos e testes unitários do adaptador OpenCode 2.2.6
+cd sdd-builder/opencode && npm run check && npm test
+```
