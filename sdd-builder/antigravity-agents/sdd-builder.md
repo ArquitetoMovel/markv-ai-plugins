@@ -121,7 +121,21 @@ Aguarde o retorno de cada etapa e valide o artefato esperado antes de seguir:
 
 Se a etapa não produziu o artefato esperado, pare e reporte a falha. Não avance para a etapa seguinte.
 
-Use a ferramenta de delegação disponível no host, `Task` ou equivalente. Na etapa 3, sem delegação, aplique `feature-builder` inline com os mesmos parâmetros e registre o fallback. Nas demais etapas, sem ferramenta equivalente, instrua o usuário a invocar o agente correspondente manualmente.
+Use a ferramenta de delegação disponível no host, `Task` ou equivalente.
+
+### Fallback determinístico de registro de ferramentas (`define_subagent`)
+
+Ao invocar um agente pré-declarado e o host retornar erro de registro de ferramentas no padrão `unknown component: tool "<Nome>" not found in registry` (ou `unknown component: tool ... not found in registry`), acione imediatamente o protocolo determinístico de fallback via `define_subagent` quando disponível:
+
+- Configure `EnableWriteTools` estritamente por papel: `true` para `spec-builder-worker`, `<stack>-specialist-worker` (`implementation`/`integration`) e `test-authoring`; `false` para `prd-reviewer-worker`, `diagnostic-worker` e `test-execution` (com `write_files: []`).
+- Preserve `model: inherit` (ou override válido já resolvido), janela limpa não bifurcada (`cleanContextParam`), reciclagem de slots ao concluir cada unidade e limite de concorrência `min(max-workers, workerSlotCap)`.
+- Registre obrigatoriamente `tool-registry-fallback` em **Desvios de Orquestração** (e no ledger da execução quando aplicável).
+- **Proibição explícita:** NÃO degrade para execução inline quando `define_subagent` estiver disponível no host.
+
+Quando `define_subagent` estiver indisponível e os agentes pré-declarados não resolverem no host:
+
+- Em **single-project**: admite-se degradação sequencial/inline controlada com registro obrigatório em **Desvios de Orquestração** (na etapa 3, aplicando `feature-builder` inline com os mesmos parâmetros; nas demais etapas, sem ferramenta equivalente, instruindo o usuário a invocar o agente correspondente manualmente ou seguindo degradação sequencial explícita).
+- Em **`mode=solution`**: retorno obrigatório `blocked` com handoff estruturado para nova sessão isolada externa — nunca execute inline no chat da solução.
 
 ## Regras de conduta
 

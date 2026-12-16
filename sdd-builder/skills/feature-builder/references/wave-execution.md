@@ -107,7 +107,7 @@ atualize imediatamente `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` conten
 - **Timestamp (UTC):** <ISO-8601>
 - **Branch de integração:** <branch> | **HEAD SHA:** <sha>
 - **Folga de contexto:** <XX% livre ou heurística: N unidades>
-- **Harness / Capacidades:** <harness, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover>
+- **Harness / Capacidades:** <harness, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover, subagentToolRegistry, dynamicSubagentFallback>
 - **Política de modelos:** programação=<origem/solicitado/resolvido>, testes=<origem/solicitado/resolvido>
 
 ## Features e Worktrees
@@ -167,7 +167,9 @@ conclusão, falha ou desvio:
     "workerSlotCap": 3,
     "cleanContextParam": "fork_turns=none",
     "contextTelemetry": "exposto",
-    "sessionRollover": "handoff manual"
+    "sessionRollover": "handoff manual",
+    "subagentToolRegistry": "nativo-compatível",
+    "dynamicSubagentFallback": "disponível (define_subagent)"
   },
   "units": [
     {
@@ -194,7 +196,7 @@ conclusão, falha ou desvio:
   "orchestration_deviations": [
     {
       "timestamp": "2026-11-22T21:40:00Z",
-      "type": "worker-reuse | inline-unit | missing-clean-fork | fragmented-validation",
+      "type": "worker-reuse | inline-unit | missing-clean-fork | fragmented-validation | tool-registry-fallback",
       "unit_id": "F07-P2-U2",
       "reason": "motivo concreto e objetivo",
       "requeue_opportunity": "próximo slot livre após conclusão da unidade F04-P2-U1"
@@ -202,6 +204,10 @@ conclusão, falha ou desvio:
   ]
 }
 ```
+
+Valores válidos em `capabilities`: `subagentToolRegistry` aceita `nativo-compatível`,
+`incompatível-claude-tools` ou `não-aplicável`; `dynamicSubagentFallback` aceita
+`disponível (define_subagent)`, `disponível (<primitiva>)` ou `indisponível`.
 
 ### 3.2 Registro Imediato Obrigatório de Desvios de Orquestração
 
@@ -215,6 +221,11 @@ No momento exato em que ocorrer qualquer um dos eventos abaixo, registre imediat
    disponível no host e o worker herdou histórico da conversa pai.
 4. **`fragmented-validation`:** uma checagem de validação foi fragmentada em múltiplas
    rodadas ou adiada para a barreira seguinte.
+5. **`tool-registry-fallback`:** um agente pré-declarado do plugin falhou na resolução de
+   ferramentas no registro do host (`unknown component: tool "<Nome>" not found in registry`)
+   e o orquestrador acionou `define_subagent` (ou degradou na ausência dessa primitiva).
+   Registre o erro literal em `reason` e a oportunidade de atualização de empacotamento/bundle
+   do plugin em `requeue_opportunity`.
 
 Cada entrada **DEVE** informar obrigatoriamente:
 - **`reason`** (motivo técnico real), e

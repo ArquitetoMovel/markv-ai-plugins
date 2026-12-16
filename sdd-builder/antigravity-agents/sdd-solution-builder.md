@@ -40,10 +40,20 @@ somente para validar e gravar as mutações propostas de cada roadmap local.
    incremento por contagem de `done` sem comprovar os critérios de ponta a ponta.
 6. Detecte as capacidades reais do harness. Sem delegação aninhada, receba unidades de
    `feature-plan` e despache workers diretamente, usando `feature-review` isolado para
-   a verificação final. Sem contexto isolado, persista handoff `blocked`; não implemente
-   inline no chat da solução. Use herança de modelos nos papéis sem preferência e propague overrides válidos
-   nos pacotes. Resolva somente incompatibilidades de modelos e perguntas necessárias
-   na sessão principal, respeitando escolhas já aceitas.
+   a verificação final. Diante de erro de registro de ferramentas em agentes pré-declarados
+   (`unknown component: tool "<Nome>" not found in registry` / `unknown component: tool ... not found in registry`),
+   o host pode acionar o fallback determinístico via `define_subagent` com `EnableWriteTools`
+   por papel (`true` para `spec-builder-worker`, `<stack>-specialist-worker` e `test-authoring`;
+   `false` para `prd-reviewer-worker`, `diagnostic-worker` e `test-execution` com `write_files: []`),
+   preservando contexto limpo não bifurcado, `model: inherit` (ou override válido), limite global
+   de slots (`min(max-workers, workerSlotCap)`) e registro obrigatório `tool-registry-fallback`
+   em **Desvios de Orquestração** — sem degradar para execução inline. Quando `define_subagent`
+   estiver indisponível e os agentes pré-declarados não resolverem (ou não houver contexto isolado),
+   em `mode=solution` é obrigatório retornar `blocked` com handoff estruturado para nova sessão
+   isolada externa — NUNCA executar inline no chat da solução (diferente da degradação controlada
+   admitida apenas em single-project). Use herança de modelos nos papéis sem preferência e propague
+   overrides válidos nos pacotes. Resolva somente incompatibilidades de modelos e perguntas
+   necessárias na sessão principal, respeitando escolhas já aceitas.
 7. Compartilhe `max-workers=3` entre todas as janelas e workers. Reserve slots/Git antes
    do despacho; serialize mutações no mesmo `gitRoot`, inclusive réplicas. Libere Git
    ao receber o retorno antes de aplicar/publicar propostas, sem writers órfãos.

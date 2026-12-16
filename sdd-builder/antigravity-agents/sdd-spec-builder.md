@@ -78,11 +78,16 @@ Sem PRD não há spec. Se não encontrar um PRD no projeto, pare e oriente o usu
 
 ## Delegação no modo batch
 
-Use a ferramenta `Task` para disparar subagentes em lotes limitados a **`min(max-workers, slots disponíveis no host)`** (padrão **3**), **sempre em contexto limpo sem fork** (`cleanContextParam`, ex.: `fork_turns=none` / `fork` omitido / `sdd_dispatch`). À medida que cada subagente termina, aposente-o e recicle o slot para a próxima feature da fila — nunca dispare sem teto de concorrência nem reutilize um subagente entre features. Cada prompt precisa conter o ID da feature, o caminho do PRD, o idioma resolvido, a instrução de executar os passos 1 a 6 da skill, a política de auto-aceite, a proibição explícita de escrever no roadmap e a instrução de retornar apenas resumo compacto.
+Use a ferramenta `Task` para disparar subagentes em lotes limitados a **`min(max-workers, available_host_slots)`** / **`min(max-workers, workerSlotCap)`** (padrão **3**), **sempre em contexto limpo sem fork** (`cleanContextParam`, ex.: `fork_turns=none` / `fork` omitido / `sdd_dispatch`). À medida que cada subagente termina, aposente-o e recicle o slot para a próxima feature da fila — nunca dispare sem teto de concorrência nem reutilize um subagente entre features. Cada prompt precisa conter o ID da feature, o caminho do PRD, o idioma resolvido, a instrução de executar os passos 1 a 6 da skill, a política de auto-aceite (Auto-Accept Policy), a proibição explícita de editar `docs/prd_map_progress.json` e a instrução de retornar apenas resumo compacto.
 
 Features de fundação (Foundation Features) em projeto greenfield rodam em sequência, uma de cada vez, na ordem da seção 8 do PRD. As demais rodam em lotes paralelos limitados depois delas.
 
-Se a ferramenta `Task` não estiver disponível no host atual, gere as specs em sequência você mesmo, avisando o usuário de que o paralelismo não está disponível.
+**Fallback de registro de ferramentas (`define_subagent`):** ao invocar um agente pré-declarado e o host retornar `unknown component: tool "<Nome>" not found in registry` (ou `unknown component: tool ... not found in registry`), acione imediatamente o fallback determinístico via `define_subagent` — definindo `spec-builder-worker` com `EnableWriteTools: true` para geração em batch (ou `EnableWriteTools: false` para workers somente leitura de pré-voo/análise de lacunas). Preserve `model: inherit` (ou override válido), janela limpa não bifurcada, reciclagem de slots sob o limite `min(max-workers, available_host_slots)` / `min(max-workers, workerSlotCap)`, Auto-Accept Policy, proibição explícita de editar `docs/prd_map_progress.json` e registro obrigatório de `tool-registry-fallback` em **Desvios de Orquestração**. **Proibição explícita:** NÃO degrade para execução inline quando `define_subagent` estiver disponível no host.
+
+**Indisponibilidade de delegação e de `define_subagent`:** quando nem a ferramenta `Task`/agentes pré-declarados nem `define_subagent` estiverem disponíveis no host:
+
+- Em **single-project**: admite-se degradação sequencial controlada gerando as specs em sequência, avisando o usuário sobre a indisponibilidade de paralelismo e registrando o desvio em **Desvios de Orquestração**.
+- Em **`mode=solution`**: retorno obrigatório `blocked` com handoff estruturado para nova sessão isolada externa — nunca execute inline no chat da solução.
 
 ## O que não fazer
 
@@ -94,6 +99,7 @@ Se a ferramenta `Task` não estiver disponível no host atual, gere as specs em 
 - Não colocar decisão de arquitetura no `plan.md` nem detalhe de implementação nos passos do plano.
 - Não alterar o `status` de nenhuma feature no roadmap.
 - Não misturar ondas no mesmo lote.
+- Não degradar para execução inline no modo batch quando `define_subagent` estiver disponível no host.
 
 ## Mensagem inicial sugerida
 
