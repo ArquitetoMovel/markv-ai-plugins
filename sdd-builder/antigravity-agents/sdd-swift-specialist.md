@@ -66,28 +66,43 @@ swift build
 swift test
 ```
 
-Em projeto Xcode, execute primeiro a **pré-checagem de ambiente e assinatura** antes de rodar testes — especialmente no macOS, onde rodar XCTest/XCUITest sem assinatura local válida pode travar indefinidamente antes de o test runner conectar:
+Em projeto Xcode, execute primeiro a **pré-checagem de ambiente, assinatura e sessão gráfica** (Passo 4.2 / diagnóstico) antes de rodar testes — especialmente no macOS, onde rodar XCTest/XCUITest sem assinatura local válida ou com a sessão gráfica bloqueada pode travar indefinidamente antes de o test runner conectar:
 
 ```bash
 xcodebuild -list
 xcrun simctl list devices available
 security find-identity -v -p codesigning
+# Checagem não destrutiva de sessão gráfica desbloqueada no macOS (CGSSessionScreenIsLocked via CGSessionCopyCurrentDictionary / SecurityAgent):
+python3 -c "import Quartz; d = Quartz.CGSessionCopyCurrentDictionary() or {}; print('CGSSessionScreenIsLocked=', d.get('CGSSessionScreenIsLocked'))"
+pgrep -x SecurityAgent >/dev/null && echo "SecurityAgent=running" || echo "SecurityAgent=idle"
 ```
 
 - **Assinatura local no macOS:** se não houver identidade de assinatura válida ou o destino macOS usar assinatura ad-hoc incompatível com o host de testes, configure explicitamente as build settings de assinatura compatíveis do projeto (ou sinalize a limitação de assinatura no Passo 4.2) em vez de disparar `xcodebuild test` sem assinatura e aguardar indefinidamente.
-- **Timeouts explícitos e `-resultBundlePath`:** rode todo `xcodebuild test` com timeout explícito (ex.: `-test-timeouts-enabled YES -default-test-execution-time-allowance 60` aliado ao timeout do shell/host) e direcione o resultado para um caminho organizado sob os artefatos da execução (`<git-common-dir>/sdd-runs/<run-id>/artifacts/<feature>-<destino>-<sha>.xcresult`), gravando o stdout/stderr verboso em `.log` no mesmo diretório:
+- **Pré-checagem macOS e `Soft-fail` ambiental (`LocalAuthentication` / `shield`):**
+  - Avalie a sessão gráfica sem ações destrutivas (`CGSSessionScreenIsLocked` via `CGSessionCopyCurrentDictionary` ou processo `SecurityAgent`) e reflita/consuma `ui_test_env_status` (`ready` | `soft-fail:local-auth-shield`).
+  - Reconheça explicitamente as assinaturas `com.apple.LocalAuthentication Code=-4` (`"System authentication is running."`) e `elementWindow < shield` em `XCUITest`.
+  - Quando a sessão gráfica estiver bloqueada ou uma dessas assinaturas ocorrer, classifique **apenas** `XCUITest` como `Soft-fail` ambiental conhecido (no Plano Inicial, `ledger.json` e retorno), preservando a execução integral de testes unitários e de integração (`Swift Testing` / `XCTest` não-UI).
+  - Emita obrigatoriamente no retorno o comando `xcodebuild` completo e reproduzível (incluindo `-derivedDataPath` e `-resultBundlePath`) para execução posterior em sessão gráfica desbloqueada.
+  - **Proibição explícita:** nunca marque casos E2E (`XCUITest`) não executados como `passed` nem critérios de aceite dependentes de E2E como `✓`.
+- **Obrigatoriedade de `-derivedDataPath` compartilhado:**
+  - Exija `-derivedDataPath` explícito e idêntico compartilhado entre `xcodebuild build` / `xcodebuild build-for-testing` e `xcodebuild test-without-building`, usando o `derived_data_path` recebido no Pacote Autocontido (padrão `<git-common-dir>/sdd-runs/<run-id>/artifacts/DerivedData`, ou `<git-common-dir>/sdd-runs/<run-id>/artifacts/DerivedData-<feature-id>` em Wave Mode).
+  - É proibido reaproveitar silenciosamente um `DerivedData` distinto (como o global `~/Library/Developer/Xcode/DerivedData`) ou executar `test-without-building` sem confirmação de que o build mais recente para o mesmo `base_commit`/`tested_commit` escreveu exatamente naquele `-derivedDataPath`.
+  - Em caso de `-derivedDataPath` ausente, divergente ou sem `.xctestrun` compatível com o estado atual, aborte `test-without-building` e execute `build-for-testing` + `test-without-building` (ou `xcodebuild test` completo) no `-derivedDataPath` canônico antes de emitir evidências.
+- **Timeouts explícitos e `-resultBundlePath`:** rode todo `xcodebuild test` / `test-without-building` com timeout explícito (ex.: `-test-timeouts-enabled YES -default-test-execution-time-allowance 60` aliado ao timeout do shell/host) e direcione o resultado para um caminho organizado sob os artefatos da execução (`<git-common-dir>/sdd-runs/<run-id>/artifacts/<feature>-<destino>-<sha>.xcresult`), gravando o stdout/stderr verboso em `.log` no mesmo diretório:
 
 ```bash
 xcodebuild -scheme "<Esquema>" \
   -destination 'platform=iOS Simulator,name=<Dispositivo>' \
-  build
+  -derivedDataPath "<derived_data_path>" \
+  build-for-testing
 
 xcodebuild -scheme "<Esquema>" \
   -destination 'platform=iOS Simulator,name=<Dispositivo>' \
+  -derivedDataPath "<derived_data_path>" \
   -test-timeouts-enabled YES \
   -default-test-execution-time-allowance 60 \
   -resultBundlePath "<artefatos>/<feature>-<destino>-<sha>.xcresult" \
-  test
+  test-without-building
 ```
 
 - **Parse obrigatório com `xcrun xcresulttool`:** após gerar qualquer `.xcresult`, extraia o resumo estruturado antes de encerrar a unidade e inclua contagens, falhas e caminho do bundle no retorno (um `.xcresult` não analisado NÃO conta como evidência válida):
@@ -114,4 +129,6 @@ checks realmente executados; não apresente testes pendentes como aprovados.
 - Não adicionar dependência que a spec não prevê. Se for inevitável, registre como desvio.
 - Não usar `try!`, force unwrap ou `fatalError` para fazer o build passar.
 - Não elevar a plataforma mínima do projeto para usar uma API nova sem registrar como desvio.
+- Não reaproveitar silenciosamente `DerivedData` distinto nem executar `xcodebuild test-without-building` sem `-derivedDataPath` idêntico ao build mais recente do mesmo `base_commit`/`tested_commit`.
+- Não marcar casos E2E (`XCUITest`) não executados como `passed` nem critérios de aceite dependentes de E2E como `✓`.
 - Não editar arquivos fora de `write_files` da unidade recebida.
