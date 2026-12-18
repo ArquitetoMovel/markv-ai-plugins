@@ -6,6 +6,8 @@ Ele conduz o produto do zero até as features implementadas em três etapas enca
 
 Na versão **1.6.0**, o fluxo foi endurecido para execuções longas e por ondas: janelas limpas obrigatórias com reciclagem efêmera de slots por unidade, fronteira de orquestrador enxuto (delegando integrações compartilhadas, builds, testes e diagnósticos com retorno limitado), guardrails de contexto (checkpoint em ≤30% e rollover em ≤20%), modo de execução por ondas em projeto único com worktrees automáticos (`worktrees=auto`) e fechamento incremental, registro vivo de desvios de orquestração com histórico em duas camadas (Camada 1 local em `<git-common-dir>/sdd-runs/<run-id>/` e Camada 2 sanitizada opt-in com `save-run-report`), delegação pré-implementação (revisão de PRD e lacunas de spec) com teto de concorrência em lote no `spec-builder`, pré-checagem de ambiente no Passo 4.2, timeouts explícitos e reconciliação de bundles de teste pelo mesmo SHA final.
 
+O plugin também inclui a **7ª skill compartilhada**, `orchestrator-builder` (`skills/orchestrator-builder/SKILL.md` e `skills/orchestrator-builder/references/dag-scheduler.md`), que compõe um **pipeline contínuo `Spec + Dev` em projeto único** via agendador DAG plano e pool único de workers, preservando exatamente os **13 agentes sincronizados** (sem 14º agente) nos **5 hosts** (Claude Code, Cursor, GitHub Copilot CLI, OpenCode 2.2.6 via `sdd-orchestrator-builder` e Antigravity CLI) e respeitando precedência absoluta de `solution-builder`.
+
 Na versão **1.5.0**, o pacote `opencode-sdd-builder` adiciona suporte ao OpenCode 2.2.6,
 com instalador por projeto, agentes adaptados e skills compartilhadas.
 
@@ -102,6 +104,54 @@ Contratos completos: [solution-builder](skills/solution-builder/SKILL.md),
 [formatos persistidos](skills/solution-builder/references/contracts.md) e
 [publicação/retomada](skills/solution-builder/references/publication.md).
 Os [cenários de validação](docs/validation-solution.md) cobrem o fluxo e as falhas esperadas.
+
+## Pipeline contínuo Spec + Dev em projeto único (`orchestrator-builder`)
+
+A **7ª skill compartilhada** do plugin, `orchestrator-builder` ([SKILL.md](skills/orchestrator-builder/SKILL.md) e [dag-scheduler.md](skills/orchestrator-builder/references/dag-scheduler.md)), orquestra especificação (`Spec`) e implementação (`Dev`) de forma contínua dentro de **um único repositório Git**, sem adicionar um 14º agente ao plugin. Ela opera sobre os mesmos **13 agentes sincronizados** nos **5 hosts**: Claude Code, Cursor, GitHub Copilot CLI, OpenCode 2.2.6 (via comando/entry-point `sdd-orchestrator-builder`) e Antigravity CLI.
+
+- **Agendador DAG plano e pool único:** um único orquestrador na sessão raiz coordena um pool compartilhado de `min(max-workers, workerSlotCap)` workers em janela limpa (`spec-worker` + unidades `work-unit`), sem aninhamento de sub-orquestradores e com prioridade WIP estrita (`verifying > integrating > dev_running > spec_ready > spec_running`).
+- **Pattern Discovery preservado e liberação imediata de `Dev`:** `spec(Fx)` só inicia quando todas as dependências `deps(Fx)` estiverem `done` e integradas na branch principal (`HEAD`), e *Foundation features* pendentes rodam em sequência. Assim que `spec(Fx)` passa nos checklists do Step 5, grava `specPath` e é commitada, `dev(Fx)` é liberado imediatamente sem aguardar outras specs da mesma onda.
+- **Worktrees isolados, fechamento incremental e isolamento de falhas:** cada feature em `dev_running` recebe seu worktree isolado (`worktrees=auto|on`), integra via `git merge --no-ff` serializado, passa pela verificação final independente (Passo 8) no `HEAD` final e fecha `status: done` incrementalmente. Falhas em um ramo propagam `blocked` apenas aos dependentes diretos e transitivos, mantendo ramos independentes em execução.
+- **Precedência absoluta de `solution-builder` (Passo 0):** antes de ler o PRD ou abrir workers, a skill sonda o workspace. Em diretório neutro, invocação com `mode=solution` ou pedido multiprojeto, ela recusa execução e redireciona para `sdd-solution-builder`. Se o repositório atual contiver `docs/solutions/<id>/solution.json`, redireciona por padrão para `sdd-solution-builder` — exigindo `scope=local-only` explícito para atuar somente nas features locais independentes (sem nunca editar `docs/solutions/`).
+
+### Formas de invocação
+
+- **Invocação direta (Claude Code / Cursor / Copilot CLI / Antigravity CLI):**
+  ```text
+  /sdd-builder-plugin:orchestrator-builder <alvo> [opções]
+  ```
+- **OpenCode 2.2.6:** use `sdd-orchestrator-builder <alvo> [opções]`.
+- **Roteamento sob demanda via `sdd-builder`:** peça ao orquestrador principal para executar o pipeline contínuo `Spec + Dev` em projeto único (por exemplo, *"Execute o pipeline contínuo Spec + Dev para wave 1-2 neste projeto"*).
+
+Exemplos:
+
+```text
+/sdd-builder-plugin:orchestrator-builder F01 F02 F03 max-workers=3
+/sdd-builder-plugin:orchestrator-builder wave 1-3 worktrees=auto save-run-report
+/sdd-builder-plugin:orchestrator-builder all execution=sequential implementation-model=inherit test-model=inherit
+/sdd-builder-plugin:orchestrator-builder F04 scope=local-only
+```
+
+### Opções principais de `orchestrator-builder`
+
+| Opção | Padrão | Uso |
+| --- | --- | --- |
+| `<alvo>` | Obrigatório | IDs (`F01 F02`), ondas (`wave 1`, `wave 1-3`) ou `all`/`todo` (backlog pendente no mesmo projeto único). |
+| `execution=parallel\|sequential` | `parallel` | `parallel` preenche o pool único com unidades elegíveis; `sequential` limita a 1 worker ativo por vez preservando janelas limpas e barreiras do DAG. |
+| `max-workers=N` | `3` | Limite de workers simultaneamente ativos no pool único (`spec-worker` + `work-unit`). Teto efetivo: `min(max-workers, workerSlotCap)`. |
+| `worktrees=auto\|on\|off` | `auto` | `auto` e `on` isolam cada feature em seu Git worktree; `off` serializa `dev_running` na branch de integração. |
+| `implementation-model=inherit\|<ID>` | `inherit` | Modelo dos papéis `spec-worker`, `implementation` e `integration` (inclusive retries e correções). |
+| `test-model=inherit\|<ID>` | `inherit` | Modelo dos papéis `test-authoring`, `test-execution` e `diagnostic` (inclusive Passo 4.2 e Passo 8). |
+| `scope=local-only` | desativado | Autoriza execução local restrita a features independentes quando existe `docs/solutions/<id>/solution.json`, sem tocar em `docs/solutions/`. |
+| `save-run-report[=<caminho>]` | desativado | Exporta cópia sanitizada da Camada 2 (`docs/sdd-runs/<run-id>/` ou caminho informado), mantendo a Camada 1 fora do stage Git. |
+
+## Quando usar cada modo
+
+| Modo / Entrada | Escopo e precedência | Como coordena | Quando escolher |
+| --- | --- | --- | --- |
+| **`solution-builder`** (`sdd-solution-builder`) | **Soluções multiprojeto**, workspace/diretório neutro ou `mode=solution` (**precedência absoluta**). | Projeto líder canônico em `docs/solutions/<id>/`, réplicas verificadas, contratos por revisão (`fornecedor → contrato → consumidor`), locks por `gitRoot` e integração ponta a ponta do incremento. | Sempre que houver dois ou mais repositórios/projetos coordenados, diretório neutro ou manifestos `solution.json` ativos. |
+| **`orchestrator-builder`** (`skills/orchestrator-builder/SKILL.md`) | **Projeto único** (nunca usado em `mode=solution` nem em diretório neutro; exige `scope=local-only` se o projeto integrar uma solução). | Pipeline contínuo `Spec + Dev` com agendador DAG plano, pool único `min(max-workers, workerSlotCap)`, Pattern Discovery preservado (dependências `done` no `HEAD`), worktrees isolados e fechamento incremental. | Quando o PRD já existe em um único repositório e você quer especificar e implementar múltiplas features, ondas ou backlog de forma contínua sem pausar entre ondas de spec e dev. |
+| **Etapas isoladas** (`prd-builder`, `spec-builder` single/batch, `feature-builder` single/Wave Mode) | **Projeto único**, etapa por etapa sob controle explícito do usuário. | Cada etapa executa de forma independente: `prd-builder` gera/atualiza PRD e roadmap; `spec-builder` gera specs em modo single (com entrevista técnica) ou batch por onda; `feature-builder` implementa uma feature ou onda (Wave Mode). | Quando você precisa criar/evoluir o PRD, conduzir entrevista técnica interativa de spec antes de codar, revisar artefatos manualmente entre etapas ou implementar apenas uma feature/onda já especificada. |
 
 ## Fluxo de uso
 
@@ -270,9 +320,11 @@ Escrita concorrente é evitada por contrato, não por sorte: cada etapa tem um �
 
 ## Agentes
 
+O plugin mantém exatamente **13 agentes sincronizados** nos **5 hosts** (Claude Code, Cursor, GitHub Copilot CLI, OpenCode 2.2.6 e Antigravity CLI), **sem adicionar um 14º agente**. O pipeline contínuo `orchestrator-builder` é entregue como a 7ª skill compartilhada operando sobre esses 13 agentes (com invocação direta via `/sdd-builder-plugin:orchestrator-builder`, roteamento sob demanda pelo `sdd-builder` e exposição via `sdd-orchestrator-builder` no OpenCode 2.2.6).
+
 | Agente | Papel |
 | --- | --- |
-| `sdd-builder` | Orquestrador. Diagnostica o estado do projeto e roteia para a etapa certa. |
+| `sdd-builder` | Orquestrador. Diagnostica o estado do projeto e roteia para a etapa certa ou para o pipeline contínuo `orchestrator-builder` em projeto único (respeitando precedência de `solution-builder`). |
 | `sdd-solution-builder` | Entry-point multiprojeto. Entrevista, líder, replicação, contratos, incrementos e integração. |
 | `sdd-prd-builder` | Etapa 1. PRD de 9 seções e criação do roadmap. |
 | `sdd-spec-builder` | Etapa 2. `spec.md`, `plan.md` e `tests.md`, em modo single ou batch por onda. |
@@ -288,9 +340,12 @@ Escrita concorrente é evitada por contrato, não por sorte: cada etapa tem um �
 
 ## Skills
 
+As **7 skills compartilhadas** funcionam de forma unificada nos **5 hosts**:
+
 | Skill | Conteúdo |
 | --- | --- |
 | `solution-builder` | Workspace sem Git, catálogo/líder, artefatos globais replicados, schemas, pacotes isolados, ondas, locks, propostas e retomada. |
+| `orchestrator-builder` | Pipeline contínuo `Spec + Dev` em projeto único com agendador DAG plano (`references/dag-scheduler.md`), pool único `min(max-workers, workerSlotCap)`, preservação do Pattern Discovery, worktrees isolados, fechamento incremental e precedência absoluta de `solution-builder`. |
 | `prd-builder` | PRD de 9 seções, caminhos greenfield e projeto existente, sistema de IDs de feature, ondas de execução, checklist de validação e criação do roadmap. |
 | `spec-builder` | Descoberta de padrões do código em duas camadas, mapeamento PRD para spec, estrutura do `tests.md`, regra de idioma e modo batch por onda. |
 | `feature-builder` | Plano inicial, herança de modelos e overrides opcionais por harness, unidades independentes, concorrência, commits, verificação final e roadmap. |
@@ -305,7 +360,7 @@ sdd-builder/
 ├── .cursor-plugin/plugin.json         # Manifest Cursor
 ├── .antigravity-plugin/plugin.json    # Manifest Antigravity CLI
 ├── plugin.json                        # Manifest Copilot CLI (raiz)
-├── agents/                            # Agentes canônicos para Claude Code e Cursor (*.md)
+├── agents/                            # 13 agentes canônicos para Claude Code e Cursor (*.md)
 │   ├── sdd-builder.md
 │   ├── sdd-solution-builder.md
 │   ├── sdd-prd-builder.md
@@ -319,7 +374,7 @@ sdd-builder/
 │   ├── sdd-java-specialist.md
 │   ├── sdd-go-specialist.md
 │   └── sdd-swift-specialist.md
-├── copilot-agents/                    # Agentes para Copilot CLI (*.agent.md)
+├── copilot-agents/                    # 13 agentes para Copilot CLI (*.agent.md)
 ├── antigravity-agents/                # 13 perfis Antigravity sem campo tools: Claude Code (gerados deterministicamente)
 ├── opencode/                          # Adaptador TypeScript e instalador para OpenCode 2.2.6
 ├── scripts/
@@ -328,12 +383,16 @@ sdd-builder/
 │   ├── test_packaging.py              # Testes determinísticos de empacotamento e exportação Antigravity
 │   └── test_contracts.py              # Testes de contratos multi-host, fallback e salvaguardas
 ├── docs/validation-solution.md        # Cenários de validação multiprojeto
-└── skills/                            # Skills compartilhadas entre os 5 hosts
+└── skills/                            # 7 skills compartilhadas entre os 5 hosts
     ├── solution-builder/
     │   ├── SKILL.md
     │   └── references/
     │       ├── contracts.md
     │       └── publication.md
+    ├── orchestrator-builder/
+    │   ├── SKILL.md
+    │   └── references/
+    │       └── dag-scheduler.md
     ├── prd-builder/SKILL.md
     ├── spec-builder/
     │   ├── SKILL.md
@@ -384,7 +443,7 @@ Disponibilize via repositório de marketplace de time em **Dashboard → Setting
 
 Consulte [instalação e uso](opencode/README.md). No diretório `sdd-builder/opencode`,
 execute `npm ci`, `npm run build` e `node dist/cli.js install --project /caminho/do/projeto`.
-Depois reabra o OpenCode e use `/sdd`. A publicação npm e a homologação completa com
+Depois reabra o OpenCode e use `/sdd` (ou `sdd-orchestrator-builder` para o pipeline contínuo `Spec + Dev` em projeto único). A publicação npm e a homologação completa com
 provedores LLM são etapas separadas.
 
 ### Antigravity CLI

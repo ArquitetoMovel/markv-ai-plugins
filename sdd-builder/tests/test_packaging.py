@@ -1,7 +1,9 @@
 """Suíte de testes determinística para empacotamento multi-host e perfis Antigravity do sdd-builder.
 
 Cobre os casos de teste TC01, TC02, TC03, TC04, TC05, TC13 e TC18 da feature F08
-utilizando exclusivamente Python 3.9+ stdlib e unittest.
+e os casos TC13, TC14 e TC16 da feature F09 (7 skills compartilhadas com
+orchestrator-builder, preservando os 13 agentes) utilizando exclusivamente
+Python 3.9+ stdlib e unittest.
 """
 
 from __future__ import annotations
@@ -38,6 +40,11 @@ SHARED_SKILLS = (
     "feature-builder",
     "work-unit",
     "progress-tracker",
+    "orchestrator-builder",
+)
+ORCHESTRATOR_BUILDER_REQUIRED_FILES = (
+    "skills/orchestrator-builder/SKILL.md",
+    "skills/orchestrator-builder/references/dag-scheduler.md",
 )
 FORBIDDEN_CLAUDE_TOOLS = (
     "Read",
@@ -284,7 +291,64 @@ def _run_packaging_cli(
 
 
 class TestAntigravityPackaging(unittest.TestCase):
-    """Testes automatizados de empacotamento, paridade e CLI Antigravity (F08)."""
+    """Testes automatizados de empacotamento, paridade e CLI Antigravity (F08/F09)."""
+
+    def _assert_exported_skills_complete(
+        self,
+        bundle_dir: Path,
+        source_plugin_root: Path,
+    ) -> None:
+        """Valida presença e integridade byte-a-byte das 7 skills compartilhadas no bundle."""
+        exported_skills_dir = bundle_dir / "skills"
+        self.assertTrue(exported_skills_dir.is_dir())
+        self.assertEqual(len(SHARED_SKILLS), 7)
+
+        exported_skill_dirs = sorted(
+            entry.name
+            for entry in exported_skills_dir.iterdir()
+            if entry.is_dir() and (entry / "SKILL.md").is_file()
+        )
+        self.assertEqual(
+            exported_skill_dirs,
+            sorted(SHARED_SKILLS),
+            (
+                "Conjunto de skills exportadas diverge das 7 skills esperadas: "
+                f"{exported_skill_dirs}"
+            ),
+        )
+
+        for skill_name in SHARED_SKILLS:
+            exported_skill_md = exported_skills_dir / skill_name / "SKILL.md"
+            source_skill_md = source_plugin_root / "skills" / skill_name / "SKILL.md"
+            self.assertTrue(
+                exported_skill_md.is_file(),
+                f"Skill '{skill_name}' ausente no bundle exportado",
+            )
+            self.assertTrue(
+                source_skill_md.is_file(),
+                f"Skill de origem '{skill_name}' ausente em {source_plugin_root}",
+            )
+            self.assertEqual(
+                exported_skill_md.read_bytes(),
+                source_skill_md.read_bytes(),
+            )
+
+        for rel_path in ORCHESTRATOR_BUILDER_REQUIRED_FILES:
+            exported_file = bundle_dir / rel_path
+            source_file = source_plugin_root / rel_path
+            self.assertTrue(
+                exported_file.is_file(),
+                f"Artefato obrigatório '{rel_path}' ausente no bundle exportado",
+            )
+            self.assertTrue(
+                source_file.is_file(),
+                f"Artefato de origem '{rel_path}' ausente em {source_plugin_root}",
+            )
+            self.assertEqual(
+                exported_file.read_bytes(),
+                source_file.read_bytes(),
+                f"Conteúdo de '{rel_path}' diverge da origem no bundle exportado",
+            )
 
     def _assert_valid_antigravity_agent_frontmatter(
         self,
@@ -344,7 +408,7 @@ class TestAntigravityPackaging(unittest.TestCase):
         )
         return agy_body
 
-    # TC01 — AC1
+    # TC01 — AC1 (F08) e TC14 (F09: preserva exatamente 13 agentes, sem 14º agente)
     def test_antigravity_agents_have_no_claude_tools(self) -> None:
         canonical_files = sorted((PLUGIN_ROOT / "agents").glob("sdd-*.md"))
         antigravity_files = sorted((PLUGIN_ROOT / "antigravity-agents").glob("sdd-*.md"))
@@ -355,6 +419,9 @@ class TestAntigravityPackaging(unittest.TestCase):
             [p.name for p in antigravity_files],
             [p.name for p in canonical_files],
         )
+        canonical_slugs = {p.stem for p in canonical_files}
+        self.assertNotIn("sdd-orchestrator-builder", canonical_slugs)
+        self.assertNotIn("orchestrator-builder", canonical_slugs)
 
         coordinators_seen = 0
         specialists_seen = 0
@@ -412,7 +479,7 @@ class TestAntigravityPackaging(unittest.TestCase):
                 f"Erro AGY001 não citou arquivo infrator e ferramentas proibidas: {agy001_errors}",
             )
 
-    # TC03 — AC1
+    # TC03 — AC1 (F08) e TC14 (F09: paridade byte-a-byte preservando 13 agentes)
     def test_agent_body_parity_and_drift_detection(self) -> None:
         claude_map = {
             p.stem: p for p in sorted((PLUGIN_ROOT / "agents").glob("sdd-*.md"))
@@ -762,7 +829,7 @@ class TestAntigravityPackaging(unittest.TestCase):
                     codes = [err.get("code") for err in report.get("errors", [])]
                     self.assertIn("PKG006", codes)
 
-    # TC13 — AC1 e Integração F01/F03/F04->F08
+    # TC13 — AC1 e Integração F01/F03/F04->F08 e F09 (TC13/TC14: 7 skills + 13 agentes)
     def test_sync_agents_and_export_bundle_integration(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bundle_dir = Path(tmp) / "antigravity-bundle"
@@ -816,20 +883,8 @@ class TestAntigravityPackaging(unittest.TestCase):
                         canonical_body.encode("utf-8"),
                     )
 
-            # Todas as 6 skills compartilhadas presentes
-            exported_skills_dir = bundle_dir / "skills"
-            self.assertTrue(exported_skills_dir.is_dir())
-            for skill_name in SHARED_SKILLS:
-                exported_skill_md = exported_skills_dir / skill_name / "SKILL.md"
-                source_skill_md = PLUGIN_ROOT / "skills" / skill_name / "SKILL.md"
-                self.assertTrue(
-                    exported_skill_md.is_file(),
-                    f"Skill '{skill_name}' ausente no bundle exportado",
-                )
-                self.assertEqual(
-                    exported_skill_md.read_bytes(),
-                    source_skill_md.read_bytes(),
-                )
+            # Todas as 7 skills compartilhadas presentes (incluindo orchestrator-builder e dag-scheduler.md)
+            self._assert_exported_skills_complete(bundle_dir, PLUGIN_ROOT)
 
             # README.md presente e preservado
             exported_readme = bundle_dir / "README.md"
@@ -839,7 +894,7 @@ class TestAntigravityPackaging(unittest.TestCase):
                 (PLUGIN_ROOT / "README.md").read_bytes(),
             )
 
-    # TC18 — AC1 e Integração
+    # TC18 (F08) / TC16 (F09) — AC1 e Integração CLI end-to-end com 7 skills e 13 agentes
     def test_cli_packaging_end_to_end_and_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -905,6 +960,7 @@ class TestAntigravityPackaging(unittest.TestCase):
                 len(list((dest_dir / "agents").glob("sdd-*.md"))),
                 EXPECTED_AGENT_COUNT,
             )
+            self._assert_exported_skills_complete(dest_dir, plugin_root)
 
             # (4) Reexecução SEM --force -> exit 2 e AGY002 protegendo destino existente
             sentinel = dest_dir / "sentinel.txt"
@@ -959,6 +1015,7 @@ class TestAntigravityPackaging(unittest.TestCase):
                 self._assert_valid_antigravity_agent_frontmatter(
                     exported_path, canonical_fm
                 )
+            self._assert_exported_skills_complete(dest_dir, plugin_root)
 
 
 if __name__ == "__main__":

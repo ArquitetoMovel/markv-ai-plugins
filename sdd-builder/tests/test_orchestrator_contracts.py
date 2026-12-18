@@ -1,6 +1,6 @@
 """Suíte de testes determinística para contratos do orchestrator-builder (F09).
 
-Cobre os casos de teste contratuais da feature F09 (TC01–TC10)
+Cobre os casos de teste contratuais da feature F09 (TC01–TC12)
 utilizando exclusivamente Python 3.9+ stdlib e unittest.
 """
 
@@ -10,7 +10,7 @@ import json
 import re
 import unittest
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = PLUGIN_ROOT / "skills"
@@ -18,8 +18,15 @@ SKILLS_DIR = PLUGIN_ROOT / "skills"
 ORCHESTRATOR_SKILL_DIR = SKILLS_DIR / "orchestrator-builder"
 ORCHESTRATOR_SKILL_PATH = ORCHESTRATOR_SKILL_DIR / "SKILL.md"
 DAG_SCHEDULER_PATH = ORCHESTRATOR_SKILL_DIR / "references" / "dag-scheduler.md"
+SPEC_BUILDER_SKILL_PATH = SKILLS_DIR / "spec-builder" / "SKILL.md"
+FEATURE_BUILDER_SKILL_PATH = SKILLS_DIR / "feature-builder" / "SKILL.md"
+MODEL_SELECTION_PATH = SKILLS_DIR / "feature-builder" / "references" / "model-selection.md"
+PARALLEL_EXECUTION_PATH = SKILLS_DIR / "feature-builder" / "references" / "parallel-execution.md"
 WAVE_EXECUTION_PATH = SKILLS_DIR / "feature-builder" / "references" / "wave-execution.md"
+WORK_UNIT_SKILL_PATH = SKILLS_DIR / "work-unit" / "SKILL.md"
+SOLUTION_BUILDER_SKILL_PATH = SKILLS_DIR / "solution-builder" / "SKILL.md"
 PROGRESS_TRACKER_SKILL_PATH = SKILLS_DIR / "progress-tracker" / "SKILL.md"
+README_PATH = PLUGIN_ROOT / "README.md"
 
 CLAUDE_SDD_BUILDER_PATH = PLUGIN_ROOT / "agents" / "sdd-builder.md"
 COPILOT_SDD_BUILDER_PATH = PLUGIN_ROOT / "copilot-agents" / "sdd-builder.agent.md"
@@ -75,6 +82,13 @@ SUBAGENT_TOOL_REGISTRY_VALUES: Tuple[str, ...] = (
 DYNAMIC_SUBAGENT_FALLBACK_VALUES: Tuple[str, ...] = (
     "disponível (define_subagent)",
     "indisponível",
+)
+WORK_UNIT_ROLES: Tuple[str, ...] = (
+    "implementation",
+    "integration",
+    "test-authoring",
+    "test-execution",
+    "diagnostic",
 )
 
 LAYER1_RUN_PATH = "<git-common-dir>/sdd-runs/<run-id>/"
@@ -514,7 +528,7 @@ def _assert_ordered_tokens(
 
 
 class TestOrchestratorContracts(unittest.TestCase):
-    """Valida contratos estruturais e operacionais da skill orchestrator-builder (TC01–TC10)."""
+    """Valida contratos estruturais e operacionais da skill orchestrator-builder (TC01–TC12)."""
 
     def test_orchestrator_skill_frontmatter_and_structure(self) -> None:
         """TC01 (AC1): frontmatter YAML, links válidos, referência dag-scheduler e exatamente 13 agentes."""
@@ -1655,6 +1669,468 @@ class TestOrchestratorContracts(unittest.TestCase):
                 pipeline_plain,
                 SDD_BUILDER_ORCH_NO_SOLUTION_RE,
                 "Subseção de pipeline contínuo deve proibir acionamento de orchestrator-builder em mode=solution e diretório neutro.",
+            )
+
+    def test_cross_feature_integration_f01_f03_f04_f05_f06_f08_f09(self) -> None:
+        """TC11 + TC12 (AC1–AC10): integração cruzada F01/F03/F04/F05/F06/F08 → F09."""
+        orch_text = _read_text(ORCHESTRATOR_SKILL_PATH)
+        dag_text = _read_text(DAG_SCHEDULER_PATH)
+        spec_text = _read_text(SPEC_BUILDER_SKILL_PATH)
+        feature_text = _read_text(FEATURE_BUILDER_SKILL_PATH)
+        model_sel_text = _read_text(MODEL_SELECTION_PATH)
+        parallel_text = _read_text(PARALLEL_EXECUTION_PATH)
+        wave_text = _read_text(WAVE_EXECUTION_PATH)
+        work_unit_text = _read_text(WORK_UNIT_SKILL_PATH)
+        solution_text = _read_text(SOLUTION_BUILDER_SKILL_PATH)
+        progress_text = _read_text(PROGRESS_TRACKER_SKILL_PATH)
+        readme_text = _read_text(README_PATH)
+
+        docs_by_path: Dict[Path, str] = {
+            ORCHESTRATOR_SKILL_PATH: orch_text,
+            DAG_SCHEDULER_PATH: dag_text,
+            SPEC_BUILDER_SKILL_PATH: spec_text,
+            FEATURE_BUILDER_SKILL_PATH: feature_text,
+            MODEL_SELECTION_PATH: model_sel_text,
+            PARALLEL_EXECUTION_PATH: parallel_text,
+            WAVE_EXECUTION_PATH: wave_text,
+            WORK_UNIT_SKILL_PATH: work_unit_text,
+            SOLUTION_BUILDER_SKILL_PATH: solution_text,
+        }
+
+        # =====================================================================
+        # TC11: Coerência ponta a ponta de precedência, DAG e fallback
+        #       (F03/F04/F06/F08 -> F09)
+        # =====================================================================
+        terminology_matrix: Tuple[Tuple[str, Tuple[Path, ...]], ...] = (
+            (
+                "subagentToolRegistry",
+                (
+                    ORCHESTRATOR_SKILL_PATH,
+                    DAG_SCHEDULER_PATH,
+                    FEATURE_BUILDER_SKILL_PATH,
+                    MODEL_SELECTION_PATH,
+                    PARALLEL_EXECUTION_PATH,
+                    WAVE_EXECUTION_PATH,
+                ),
+            ),
+            (
+                "dynamicSubagentFallback",
+                (
+                    ORCHESTRATOR_SKILL_PATH,
+                    DAG_SCHEDULER_PATH,
+                    SPEC_BUILDER_SKILL_PATH,
+                    FEATURE_BUILDER_SKILL_PATH,
+                    MODEL_SELECTION_PATH,
+                    PARALLEL_EXECUTION_PATH,
+                    WAVE_EXECUTION_PATH,
+                ),
+            ),
+            (
+                "tool-registry-fallback",
+                (
+                    ORCHESTRATOR_SKILL_PATH,
+                    DAG_SCHEDULER_PATH,
+                    SPEC_BUILDER_SKILL_PATH,
+                    FEATURE_BUILDER_SKILL_PATH,
+                    PARALLEL_EXECUTION_PATH,
+                    WAVE_EXECUTION_PATH,
+                ),
+            ),
+            (
+                "define_subagent",
+                (
+                    ORCHESTRATOR_SKILL_PATH,
+                    DAG_SCHEDULER_PATH,
+                    SPEC_BUILDER_SKILL_PATH,
+                    FEATURE_BUILDER_SKILL_PATH,
+                    MODEL_SELECTION_PATH,
+                    PARALLEL_EXECUTION_PATH,
+                    WAVE_EXECUTION_PATH,
+                ),
+            ),
+            (
+                "Auto-Accept Policy",
+                (
+                    ORCHESTRATOR_SKILL_PATH,
+                    DAG_SCHEDULER_PATH,
+                    SPEC_BUILDER_SKILL_PATH,
+                ),
+            ),
+            (
+                "work-unit",
+                (
+                    ORCHESTRATOR_SKILL_PATH,
+                    DAG_SCHEDULER_PATH,
+                    FEATURE_BUILDER_SKILL_PATH,
+                    PARALLEL_EXECUTION_PATH,
+                    WAVE_EXECUTION_PATH,
+                    WORK_UNIT_SKILL_PATH,
+                    SOLUTION_BUILDER_SKILL_PATH,
+                ),
+            ),
+            (
+                "solution.json",
+                (
+                    ORCHESTRATOR_SKILL_PATH,
+                    DAG_SCHEDULER_PATH,
+                    SOLUTION_BUILDER_SKILL_PATH,
+                ),
+            ),
+        )
+
+        for term, expected_paths in terminology_matrix:
+            for doc_path in expected_paths:
+                with self.subTest(block="TC11", term=term, doc=_rel(doc_path)):
+                    self.assertIn(
+                        term,
+                        docs_by_path[doc_path],
+                        f"Termo canônico {term!r} ausente em {_rel(doc_path)}.",
+                    )
+
+        # Gatilho literal de erro de registro de ferramentas coerente entre F03/F04/F06/F09
+        for doc_path in (
+            ORCHESTRATOR_SKILL_PATH,
+            DAG_SCHEDULER_PATH,
+            SPEC_BUILDER_SKILL_PATH,
+            FEATURE_BUILDER_SKILL_PATH,
+            MODEL_SELECTION_PATH,
+            PARALLEL_EXECUTION_PATH,
+            WAVE_EXECUTION_PATH,
+        ):
+            with self.subTest(block="TC11", check="literal_tool_registry_error", doc=_rel(doc_path)):
+                self.assertRegex(
+                    _plain_normalized(docs_by_path[doc_path]),
+                    LITERAL_TOOL_REGISTRY_ERROR_RE,
+                    f"Gatilho literal 'unknown component: tool ... not found in registry' ausente em {_rel(doc_path)}.",
+                )
+
+        # Fórmula de teto efetivo min(max-workers, workerSlotCap) coerente em F04/F06/F09
+        for doc_path in (
+            ORCHESTRATOR_SKILL_PATH,
+            DAG_SCHEDULER_PATH,
+            FEATURE_BUILDER_SKILL_PATH,
+            MODEL_SELECTION_PATH,
+            PARALLEL_EXECUTION_PATH,
+            WAVE_EXECUTION_PATH,
+        ):
+            with self.subTest(block="TC11", check="concurrency_cap_formula", doc=_rel(doc_path)):
+                self.assertRegex(
+                    _plain_normalized(docs_by_path[doc_path]),
+                    CONCURRENCY_CAP_RE,
+                    f"Fórmula canônica 'min(max-workers, workerSlotCap)' ausente em {_rel(doc_path)}.",
+                )
+
+        # Precedência de sonda de solução (docs/solutions/*/solution.json) coerente entre F08 e F09
+        for probe_path in ("docs/solutions/*/solution.json", "./*/docs/solutions/*/solution.json"):
+            for doc_path in (ORCHESTRATOR_SKILL_PATH, SOLUTION_BUILDER_SKILL_PATH):
+                with self.subTest(block="TC11", check="solution_probe_parity", probe=probe_path, doc=_rel(doc_path)):
+                    self.assertIn(
+                        probe_path,
+                        docs_by_path[doc_path],
+                        f"Padrão de sonda {probe_path!r} ausente em {_rel(doc_path)}.",
+                    )
+
+        # Papéis canônicos do work-unit preservados sem divergência entre F04/F06 e F09
+        for doc_path in (
+            WORK_UNIT_SKILL_PATH,
+            ORCHESTRATOR_SKILL_PATH,
+            DAG_SCHEDULER_PATH,
+            FEATURE_BUILDER_SKILL_PATH,
+            PARALLEL_EXECUTION_PATH,
+        ):
+            with self.subTest(block="TC11", check="work_unit_roles", doc=_rel(doc_path)):
+                for role in WORK_UNIT_ROLES:
+                    self.assertIn(
+                        role,
+                        docs_by_path[doc_path],
+                        f"Papel canônico {role!r} de work-unit ausente em {_rel(doc_path)}.",
+                    )
+
+        # Todas as referências Markdown relativas em skills/orchestrator-builder/SKILL.md
+        # apontam para arquivos reais dentro de skills/
+        orch_links = _extract_relative_markdown_links(orch_text)
+        skills_dir_resolved = SKILLS_DIR.resolve()
+        resolved_link_targets: Set[Path] = set()
+        with self.subTest(block="TC11", check="orchestrator_markdown_links_in_skills"):
+            self.assertTrue(
+                orch_links,
+                "Nenhum link Markdown relativo encontrado em skills/orchestrator-builder/SKILL.md.",
+            )
+            for target in orch_links:
+                resolved = (ORCHESTRATOR_SKILL_PATH.parent / target).resolve()
+                self.assertTrue(
+                    resolved.is_file(),
+                    f"Referência Markdown relativa quebrada em {_rel(ORCHESTRATOR_SKILL_PATH)}: {target!r} -> {resolved}.",
+                )
+                try:
+                    resolved.relative_to(skills_dir_resolved)
+                except ValueError as exc:
+                    self.fail(
+                        f"Referência Markdown relativa em {_rel(ORCHESTRATOR_SKILL_PATH)} aponta para fora de skills/: "
+                        f"{target!r} -> {resolved} ({exc})."
+                    )
+                resolved_link_targets.add(resolved)
+
+            expected_composed_targets: Tuple[Path, ...] = (
+                SPEC_BUILDER_SKILL_PATH.resolve(),
+                FEATURE_BUILDER_SKILL_PATH.resolve(),
+                WORK_UNIT_SKILL_PATH.resolve(),
+                PROGRESS_TRACKER_SKILL_PATH.resolve(),
+                SOLUTION_BUILDER_SKILL_PATH.resolve(),
+                MODEL_SELECTION_PATH.resolve(),
+                PARALLEL_EXECUTION_PATH.resolve(),
+                WAVE_EXECUTION_PATH.resolve(),
+                DAG_SCHEDULER_PATH.resolve(),
+            )
+            for expected_target in expected_composed_targets:
+                self.assertIn(
+                    expected_target,
+                    resolved_link_targets,
+                    f"SKILL.md de orchestrator-builder deve referenciar explicitamente {_rel(expected_target)}.",
+                )
+
+        # =====================================================================
+        # TC12: Coerência ponta a ponta de roadmap, roteamento e documentação
+        #       (F01/F05 -> F09)
+        # =====================================================================
+        # 1. Consistência progress-tracker (Allowed writers com orchestrator-builder) <-> orchestrator-builder
+        with self.subTest(block="TC12", check="progress_tracker_allowed_writers_alignment"):
+            single_project_section = _extract_markdown_section(
+                progress_text,
+                r"Escritores\s+no\s+modo\s+single-project",
+                level=3,
+            )
+            allowed_pos = single_project_section.find("**Allowed writers**")
+            forbidden_pos = single_project_section.find("**Forbidden writers**")
+            self.assertNotEqual(allowed_pos, -1)
+            self.assertNotEqual(forbidden_pos, -1)
+            self.assertLess(allowed_pos, forbidden_pos)
+            allowed_block = single_project_section[allowed_pos:forbidden_pos]
+            orch_rows = [
+                line
+                for line in allowed_block.splitlines()
+                if line.strip().startswith("| `orchestrator-builder` |")
+            ]
+            self.assertEqual(
+                len(orch_rows),
+                1,
+                "Allowed writers de progress-tracker/SKILL.md deve registrar orchestrator-builder.",
+            )
+            orch_row_plain = _plain_normalized(orch_rows[0])
+            self.assertRegex(orch_row_plain, ORCHESTRATOR_ALLOWED_SINGLE_ONLY_RE)
+            self.assertRegex(orch_row_plain, ORCHESTRATOR_NO_SOLUTION_OR_CONCURRENT_WRITER_RE)
+            self.assertIn("mkdir docs/prd_map_progress.lock", orch_text)
+            self.assertIn("mkdir docs/prd_map_progress.lock", orch_rows[0])
+
+        # 2. Consistência wave-execution.md (extensão aditiva) <-> dag-scheduler.md
+        with self.subTest(block="TC12", check="wave_execution_additive_extension_alignment"):
+            wave_3_1_1 = _extract_markdown_section(
+                wave_text,
+                r"3\.1\.1\s+Extens[aã]o\s+Aditiva\s+para\s+Pipeline\s+Cont[íi]nuo",
+                level=3,
+            )
+            for field_marker in ("pipeline_mode", "feature_states", "units[].stage"):
+                self.assertIn(
+                    field_marker,
+                    wave_3_1_1,
+                    f"Campo aditivo {field_marker!r} ausente na Seção 3.1.1 de {_rel(WAVE_EXECUTION_PATH)}.",
+                )
+            wave_3_1_1_links = _extract_relative_markdown_links(wave_3_1_1)
+            wave_resolved_targets = {
+                (WAVE_EXECUTION_PATH.parent / target).resolve()
+                for target in wave_3_1_1_links
+            }
+            self.assertIn(
+                DAG_SCHEDULER_PATH.resolve(),
+                wave_resolved_targets,
+                f"Seção 3.1.1 de {_rel(WAVE_EXECUTION_PATH)} deve apontar para {_rel(DAG_SCHEDULER_PATH)}.",
+            )
+
+            dag_6_1 = _extract_markdown_section(
+                dag_text,
+                r"6\.1\s+Campos\s+Aditivos\s+Retrocompat[íi]veis\s+de\s+`?ledger\.json`?",
+                level=3,
+            )
+            dag_ledger = json.loads(_extract_fenced_blocks(dag_6_1, lang="json")[0])
+            wave_ledgers = [
+                json.loads(block)
+                for block in _extract_fenced_blocks(wave_3_1_1, lang="json")
+            ]
+            self.assertTrue(
+                wave_ledgers,
+                f"Exemplo JSON aditivo ausente na Seção 3.1.1 de {_rel(WAVE_EXECUTION_PATH)}.",
+            )
+            wave_ledger = wave_ledgers[0]
+            self.assertEqual(
+                wave_ledger.get("pipeline_mode"),
+                dag_ledger.get("pipeline_mode"),
+                "pipeline_mode deve coincidir entre wave-execution.md e dag-scheduler.md.",
+            )
+            self.assertEqual(
+                wave_ledger.get("pipeline_mode"),
+                "continuous-spec-dev",
+            )
+            dag_state_keys = {
+                k for entry in dag_ledger["feature_states"].values() for k in entry.keys()
+            }
+            wave_state_keys = {
+                k for entry in wave_ledger["feature_states"].values() for k in entry.keys()
+            }
+            self.assertEqual(
+                wave_state_keys,
+                dag_state_keys,
+                "Estrutura de feature_states deve coincidir entre wave-execution.md e dag-scheduler.md.",
+            )
+            self.assertEqual(
+                {u.get("stage") for u in wave_ledger["units"]},
+                {u.get("stage") for u in dag_ledger["units"]},
+                "Valores de units[].stage devem coincidir entre wave-execution.md e dag-scheduler.md.",
+            )
+
+        # 3. Consistência sdd-builder nas 3 árvores com sdd-builder-plugin:orchestrator-builder
+        with self.subTest(block="TC12", check="sdd_builder_three_trees_routing_alignment"):
+            claude_fm_raw, claude_body = _split_frontmatter_and_body(
+                _read_text(CLAUDE_SDD_BUILDER_PATH),
+                CLAUDE_SDD_BUILDER_PATH,
+            )
+            _, copilot_body = _split_frontmatter_and_body(
+                _read_text(COPILOT_SDD_BUILDER_PATH),
+                COPILOT_SDD_BUILDER_PATH,
+            )
+            antigravity_fm_raw, antigravity_body = _split_frontmatter_and_body(
+                _read_text(ANTIGRAVITY_SDD_BUILDER_PATH),
+                ANTIGRAVITY_SDD_BUILDER_PATH,
+            )
+            _, claude_lists = _parse_frontmatter_structure(claude_fm_raw)
+            _, antigravity_lists = _parse_frontmatter_structure(antigravity_fm_raw)
+
+            self.assertIn("sdd-builder-plugin:orchestrator-builder", claude_lists.get("skills", []))
+            self.assertIn("sdd-builder-plugin:orchestrator-builder", antigravity_lists.get("skills", []))
+            self.assertEqual(claude_body, copilot_body)
+            self.assertEqual(claude_body, antigravity_body)
+            self.assertIn("sdd-builder-plugin:orchestrator-builder", claude_body)
+            self.assertIn("sdd-solution-builder", claude_body)
+
+        # 4. Consistência do README.md (7ª skill, comandos, tabela comparativa e 13 agentes)
+        with self.subTest(block="TC12", check="readme_seventh_skill_and_invocations"):
+            readme_plain = _plain_normalized(readme_text)
+            self.assertRegex(
+                readme_plain,
+                r"7ª\s+skill\s+compartilhada",
+                "README.md deve documentar orchestrator-builder como a 7ª skill compartilhada.",
+            )
+            for token in (
+                "orchestrator-builder",
+                "skills/orchestrator-builder/SKILL.md",
+                "references/dag-scheduler.md",
+                "/sdd-builder-plugin:orchestrator-builder",
+                "sdd-orchestrator-builder",
+            ):
+                self.assertIn(
+                    token,
+                    readme_text,
+                    f"Referência obrigatória {token!r} ausente em README.md.",
+                )
+
+            readme_links = _extract_relative_markdown_links(readme_text)
+            readme_resolved_targets = {
+                (README_PATH.parent / target).resolve()
+                for target in readme_links
+            }
+            self.assertIn(
+                ORCHESTRATOR_SKILL_PATH.resolve(),
+                readme_resolved_targets,
+                "README.md deve conter link relativo válido para skills/orchestrator-builder/SKILL.md.",
+            )
+            self.assertIn(
+                DAG_SCHEDULER_PATH.resolve(),
+                readme_resolved_targets,
+                "README.md deve conter link relativo válido para skills/orchestrator-builder/references/dag-scheduler.md.",
+            )
+
+        with self.subTest(block="TC12", check="readme_mode_comparison_table"):
+            comparison_section = _extract_markdown_section(
+                readme_text,
+                r"Quando\s+usar\s+cada\s+modo",
+                level=2,
+            )
+            comparison_rows = [
+                line for line in comparison_section.splitlines() if line.strip().startswith("|")
+            ]
+            solution_rows = [row for row in comparison_rows if "`solution-builder`" in row]
+            orch_rows = [row for row in comparison_rows if "`orchestrator-builder`" in row]
+            isolated_rows = [
+                row
+                for row in comparison_rows
+                if "Etapas isoladas" in row and "`spec-builder`" in row and "`feature-builder`" in row
+            ]
+            self.assertEqual(
+                len(solution_rows),
+                1,
+                "Tabela comparativa do README.md deve conter linha dedicada a solution-builder.",
+            )
+            self.assertEqual(
+                len(orch_rows),
+                1,
+                "Tabela comparativa do README.md deve conter linha dedicada a orchestrator-builder.",
+            )
+            self.assertEqual(
+                len(isolated_rows),
+                1,
+                "Tabela comparativa do README.md deve conter linha dedicada às etapas isoladas (spec-builder/feature-builder).",
+            )
+            self.assertRegex(
+                _plain_normalized(solution_rows[0]).lower(),
+                r"multiprojeto.*preced[êe]ncia\s+absoluta|preced[êe]ncia\s+absoluta.*multiprojeto",
+                "Linha de solution-builder na tabela comparativa deve indicar escopo multiprojeto e precedência absoluta.",
+            )
+            orch_cmp_plain = _plain_normalized(orch_rows[0]).lower()
+            self.assertIn(
+                "projeto único",
+                orch_cmp_plain,
+                "Linha de orchestrator-builder na tabela comparativa deve delimitar escopo single-project.",
+            )
+            self.assertIn(
+                "pipeline contínuo",
+                orch_cmp_plain,
+                "Linha de orchestrator-builder na tabela comparativa deve descrever pipeline contínuo Spec + Dev.",
+            )
+            self.assertIn(
+                "mode=solution",
+                orch_cmp_plain,
+                "Linha de orchestrator-builder na tabela comparativa deve explicitar proibição em mode=solution.",
+            )
+
+        with self.subTest(block="TC12", check="readme_preserves_13_agents_without_14th"):
+            agents_section = _extract_markdown_section(readme_text, r"Agentes", level=2)
+            agents_plain = _plain_normalized(agents_section).lower()
+            self.assertIn(
+                "13 agentes sincronizados",
+                agents_plain,
+                "Seção '## Agentes' do README.md deve preservar a menção aos 13 agentes sincronizados.",
+            )
+            self.assertRegex(
+                agents_plain,
+                r"sem\s+(?:adicionar\s+um\s+)?14º\s+agente",
+                "Seção '## Agentes' do README.md deve explicitar ausência de 14º agente.",
+            )
+            agent_table_rows = [
+                line
+                for line in agents_section.splitlines()
+                if re.match(r"^\|\s*`sdd-[a-z0-9-]+`\s*\|", line.strip())
+            ]
+            self.assertEqual(
+                len(agent_table_rows),
+                EXPECTED_AGENT_COUNT,
+                f"Tabela '## Agentes' do README.md deve listar exatamente {EXPECTED_AGENT_COUNT} agentes; "
+                f"encontrados {len(agent_table_rows)}.",
+            )
+            self.assertFalse(
+                any(
+                    re.match(r"^\|\s*`sdd-orchestrator", row.strip())
+                    for row in agent_table_rows
+                ),
+                "Tabela '## Agentes' do README.md não deve listar um 14º agente sdd-orchestrator-*.",
             )
 
 
