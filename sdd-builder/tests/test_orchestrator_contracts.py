@@ -1,6 +1,6 @@
 """Suíte de testes determinística para contratos do orchestrator-builder (F09).
 
-Cobre os casos de teste contratuais da Fase 1 da feature F09 (TC01–TC08)
+Cobre os casos de teste contratuais da feature F09 (TC01–TC10)
 utilizando exclusivamente Python 3.9+ stdlib e unittest.
 """
 
@@ -18,6 +18,30 @@ SKILLS_DIR = PLUGIN_ROOT / "skills"
 ORCHESTRATOR_SKILL_DIR = SKILLS_DIR / "orchestrator-builder"
 ORCHESTRATOR_SKILL_PATH = ORCHESTRATOR_SKILL_DIR / "SKILL.md"
 DAG_SCHEDULER_PATH = ORCHESTRATOR_SKILL_DIR / "references" / "dag-scheduler.md"
+WAVE_EXECUTION_PATH = SKILLS_DIR / "feature-builder" / "references" / "wave-execution.md"
+PROGRESS_TRACKER_SKILL_PATH = SKILLS_DIR / "progress-tracker" / "SKILL.md"
+
+CLAUDE_SDD_BUILDER_PATH = PLUGIN_ROOT / "agents" / "sdd-builder.md"
+COPILOT_SDD_BUILDER_PATH = PLUGIN_ROOT / "copilot-agents" / "sdd-builder.agent.md"
+ANTIGRAVITY_SDD_BUILDER_PATH = PLUGIN_ROOT / "antigravity-agents" / "sdd-builder.md"
+
+PROGRESS_TRACKER_STATUSES: Tuple[str, ...] = (
+    "todo",
+    "in-progress",
+    "done",
+)
+CLAUDE_CODE_FORBIDDEN_TOOLS: Tuple[str, ...] = (
+    "Read",
+    "Glob",
+    "Grep",
+    "Write",
+    "Edit",
+    "Bash",
+    "Task",
+    "WebFetch",
+    "WebSearch",
+    "NotebookEdit",
+)
 
 AGENT_TREE_GLOBS: Tuple[Tuple[str, str], ...] = (
     ("agents", "sdd-*.md"),
@@ -189,6 +213,32 @@ PROPAGATE_BLOCKED_ONLY_DEPENDENTS_RE = re.compile(
 INDEPENDENT_BRANCHES_CONTINUE_RE = re.compile(
     r"(?:ramos\s+independentes[^.]{0,80}continuam\s+(?:executando\s+)?normalmente"
     r"|feature\s+independente[^.]{0,140}ramos\s+continuam\s+normalmente)",
+    re.IGNORECASE,
+)
+
+# Regexes contratuais adicionais (TC09–TC10)
+ORCHESTRATOR_ALLOWED_SINGLE_ONLY_RE = re.compile(
+    r"exclusivamente\s+no\s+modo\s+single-project",
+    re.IGNORECASE,
+)
+ORCHESTRATOR_NO_SOLUTION_OR_CONCURRENT_WRITER_RE = re.compile(
+    r"nunca\s+em\s+mode=solution\s+nem\s+em\s+concorr[êe]ncia\s+com\s+spec-builder\s+ou\s+feature-builder",
+    re.IGNORECASE,
+)
+FORBIDDEN_WORKERS_ROADMAP_WRITE_RE = re.compile(
+    r"spec-worker[^.]{0,260}work-unit[^.]{0,120}nunca\s+abrem\s+docs/prd_map_progress\.json\s+para\s+escrita",
+    re.IGNORECASE,
+)
+FORBIDDEN_ORCHESTRATOR_IN_SOLUTION_RE = re.compile(
+    r"orchestrator-builder\s+em\s+mode=solution:\s*nunca\s+escreve\s+em\s+docs/prd_map_progress\.json",
+    re.IGNORECASE,
+)
+PROGRESS_THREE_STATUS_RULE_RE = re.compile(
+    r"Exactly\s+one\s+of\s+todo,\s*in-progress,\s*done\.\s*No\s+other\s+literal\s+is\s+valid\.",
+    re.IGNORECASE,
+)
+SDD_BUILDER_ORCH_NO_SOLUTION_RE = re.compile(
+    r"nunca\s+[ée]\s+acionado\s+em\s+mode=solution\s+nem\s+em\s+diret[óo]rio\s+neutro",
     re.IGNORECASE,
 )
 
@@ -376,6 +426,75 @@ def _extract_fenced_blocks(section_text: str, lang: Optional[str] = None) -> Lis
     return blocks
 
 
+def _split_frontmatter_and_body(content: str, path: Path) -> Tuple[str, str]:
+    """Separa o bloco bruto do frontmatter YAML e o corpo Markdown subsequente."""
+    match = FRONTMATTER_RE.match(content)
+    if match is None:
+        raise AssertionError(
+            f"Frontmatter YAML delimitado por '---' ausente ou malformado em {_rel(path)}."
+        )
+    return match.group(1), content[match.end():]
+
+
+def _parse_frontmatter_structure(
+    frontmatter_raw: str,
+) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+    """Extrai chaves escalares e listas YAML simples (`key:\\n  - item`) de um frontmatter."""
+    scalars: Dict[str, str] = {}
+    lists: Dict[str, List[str]] = {}
+    lines = frontmatter_raw.splitlines()
+    idx = 0
+    while idx < len(lines):
+        raw_line = lines[idx]
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            idx += 1
+            continue
+        key_match = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", raw_line)
+        if key_match is None:
+            idx += 1
+            continue
+        key = key_match.group(1).strip()
+        value = key_match.group(2).strip()
+        if value in (">", ">-", "|", "|-"):
+            folded = value.startswith(">")
+            block_lines: List[str] = []
+            idx += 1
+            while idx < len(lines):
+                sub = lines[idx]
+                if sub and not sub[0].isspace():
+                    break
+                block_lines.append(sub.strip())
+                idx += 1
+            joiner = " " if folded else "\n"
+            scalars[key] = joiner.join(part for part in block_lines if part).strip()
+            continue
+        if value == "":
+            items: List[str] = []
+            idx += 1
+            while idx < len(lines):
+                sub = lines[idx]
+                if not sub.strip():
+                    idx += 1
+                    continue
+                if not sub[0].isspace():
+                    break
+                item_match = re.match(r"^\s+-\s+(.+)$", sub)
+                if item_match:
+                    item = item_match.group(1).strip()
+                    if len(item) >= 2 and item[0] == item[-1] and item[0] in ("'", '"'):
+                        item = item[1:-1]
+                    items.append(item)
+                idx += 1
+            lists[key] = items
+            scalars[key] = ""
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        scalars[key] = value
+        idx += 1
+    return scalars, lists
+
+
 def _assert_ordered_tokens(
     testcase: unittest.TestCase,
     text: str,
@@ -395,7 +514,7 @@ def _assert_ordered_tokens(
 
 
 class TestOrchestratorContracts(unittest.TestCase):
-    """Valida contratos estruturais e operacionais da skill orchestrator-builder (TC01–TC08)."""
+    """Valida contratos estruturais e operacionais da skill orchestrator-builder (TC01–TC10)."""
 
     def test_orchestrator_skill_frontmatter_and_structure(self) -> None:
         """TC01 (AC1): frontmatter YAML, links válidos, referência dag-scheduler e exatamente 13 agentes."""
@@ -1011,6 +1130,129 @@ class TestOrchestratorContracts(unittest.TestCase):
                     f"Marcador {marker!r} ausente no template de checkpoint.md (Seção 6.2).",
                 )
 
+        # 4. Extensão aditiva em skills/feature-builder/references/wave-execution.md
+        wave_text = _read_text(WAVE_EXECUTION_PATH)
+        wave_json_blocks = _extract_fenced_blocks(wave_text, lang="json")
+        with self.subTest(doc=_rel(WAVE_EXECUTION_PATH), check="wave_execution_json_blocks"):
+            self.assertTrue(
+                wave_json_blocks,
+                f"Nenhum bloco ```json encontrado em {_rel(WAVE_EXECUTION_PATH)}.",
+            )
+            parsed_ledgers: List[Dict[str, object]] = []
+            for idx, raw_block in enumerate(wave_json_blocks):
+                try:
+                    parsed = json.loads(raw_block)
+                except json.JSONDecodeError as exc:
+                    self.fail(
+                        f"Bloco ```json #{idx + 1} inválido em {_rel(WAVE_EXECUTION_PATH)}: {exc}"
+                    )
+                self.assertIsInstance(
+                    parsed,
+                    dict,
+                    f"Bloco ```json #{idx + 1} em {_rel(WAVE_EXECUTION_PATH)} deve ser um objeto JSON.",
+                )
+                assert isinstance(parsed, dict)
+                parsed_ledgers.append(parsed)
+
+            continuous_ledgers = [
+                block
+                for block in parsed_ledgers
+                if block.get("pipeline_mode") == "continuous-spec-dev"
+            ]
+            self.assertTrue(
+                continuous_ledgers,
+                f"Nenhum bloco ```json com pipeline_mode == 'continuous-spec-dev' encontrado em {_rel(WAVE_EXECUTION_PATH)}.",
+            )
+            wave_continuous = continuous_ledgers[0]
+
+            wave_feature_states = wave_continuous.get("feature_states")
+            self.assertIsInstance(wave_feature_states, dict)
+            assert isinstance(wave_feature_states, dict)
+            self.assertTrue(
+                wave_feature_states,
+                f"feature_states no bloco continuous-spec-dev de {_rel(WAVE_EXECUTION_PATH)} não pode ser vazio.",
+            )
+            for feature_id, entry in wave_feature_states.items():
+                self.assertIsInstance(
+                    entry,
+                    dict,
+                    f"Entrada feature_states[{feature_id!r}] em {_rel(WAVE_EXECUTION_PATH)} deve ser objeto.",
+                )
+                assert isinstance(entry, dict)
+                self.assertIn(
+                    entry.get("state"),
+                    DAG_STATES,
+                    f"Estado inválido em feature_states[{feature_id!r}] de {_rel(WAVE_EXECUTION_PATH)}: {entry.get('state')!r}.",
+                )
+                for req_key in ("depends_on", "spec_commit", "worktree", "blocked_reason"):
+                    self.assertIn(
+                        req_key,
+                        entry,
+                        f"Chave {req_key!r} ausente em feature_states[{feature_id!r}] de {_rel(WAVE_EXECUTION_PATH)}.",
+                    )
+
+            wave_units = wave_continuous.get("units")
+            self.assertIsInstance(wave_units, list)
+            assert isinstance(wave_units, list)
+            self.assertTrue(
+                wave_units,
+                f"units[] no bloco continuous-spec-dev de {_rel(WAVE_EXECUTION_PATH)} não pode ser vazio.",
+            )
+            wave_stages = set()
+            for unit in wave_units:
+                self.assertIsInstance(unit, dict)
+                assert isinstance(unit, dict)
+                stage = unit.get("stage")
+                self.assertIn(
+                    stage,
+                    ("spec", "dev"),
+                    f"units[].stage inválido em {_rel(WAVE_EXECUTION_PATH)}: {stage!r}.",
+                )
+                wave_stages.add(stage)
+            self.assertEqual(
+                wave_stages,
+                {"spec", "dev"},
+                f"Bloco continuous-spec-dev em {_rel(WAVE_EXECUTION_PATH)} deve demonstrar units[].stage 'spec' e 'dev'.",
+            )
+
+            wave_caps = wave_continuous.get("capabilities")
+            self.assertIsInstance(wave_caps, dict)
+            assert isinstance(wave_caps, dict)
+            self.assertIn("subagentToolRegistry", wave_caps)
+            self.assertIn(
+                wave_caps["subagentToolRegistry"],
+                SUBAGENT_TOOL_REGISTRY_VALUES,
+            )
+            self.assertIn("dynamicSubagentFallback", wave_caps)
+            self.assertIn(
+                wave_caps["dynamicSubagentFallback"],
+                DYNAMIC_SUBAGENT_FALLBACK_VALUES,
+            )
+
+        wave_section_2_2 = _extract_markdown_section(
+            wave_text,
+            r"2\.2\s+Gatilho\s+de\s+Checkpoint",
+            level=3,
+        )
+        with self.subTest(doc=_rel(WAVE_EXECUTION_PATH), check="wave_execution_checkpoint_and_states"):
+            for marker in ("checkpoint.md", "Estado DAG", "Spec Commit", "continuous-spec-dev"):
+                self.assertIn(
+                    marker,
+                    wave_section_2_2,
+                    f"Marcador {marker!r} ausente na Seção 2.2 de {_rel(WAVE_EXECUTION_PATH)}.",
+                )
+            for state in DAG_STATES:
+                self.assertIn(
+                    state,
+                    wave_section_2_2,
+                    f"Estado formal {state!r} ausente na documentação de checkpoint.md em {_rel(WAVE_EXECUTION_PATH)}.",
+                )
+                self.assertIn(
+                    state,
+                    wave_text,
+                    f"Estado formal {state!r} ausente em {_rel(WAVE_EXECUTION_PATH)}.",
+                )
+
     def test_failure_isolation_and_branch_blocking_in_dag(self) -> None:
         """TC08 (AC7): isolamento de falhas em spec(Fx)/dev(Fx) e propagação restrita ao subgrafo dependente."""
         skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
@@ -1065,6 +1307,355 @@ class TestOrchestratorContracts(unittest.TestCase):
                     INDEPENDENT_BRANCHES_CONTINUE_RE,
                     f"Continuidade normal de ramos independentes do DAG ausente em {label}.",
                 )
+
+    def test_progress_tracker_single_writer_and_no_worker_writes(self) -> None:
+        """TC09 (AC8): single-writer do progress-tracker, schema 1.0, lock POSIX e proibição de escrita por workers."""
+        progress_text = _read_text(PROGRESS_TRACKER_SKILL_PATH)
+
+        # 1. Schema 1.0 e exatamente 3 estados (todo, in-progress, done) preservados
+        file_schema_section = _extract_markdown_section(
+            progress_text,
+            r"File\s+schema",
+            level=2,
+        )
+        schema_blocks = _extract_fenced_blocks(file_schema_section, lang="json")
+        with self.subTest(doc=_rel(PROGRESS_TRACKER_SKILL_PATH), check="schema_1_0_and_three_statuses"):
+            self.assertTrue(
+                schema_blocks,
+                "Bloco de exemplo ```json do schema ausente em progress-tracker/SKILL.md.",
+            )
+            schema_example = json.loads(schema_blocks[0])
+            self.assertIsInstance(schema_example, dict)
+            assert isinstance(schema_example, dict)
+            self.assertEqual(
+                schema_example.get("version"),
+                "1.0",
+                'Versão do schema em progress-tracker/SKILL.md deve permanecer exatamente "1.0".',
+            )
+            self.assertIn(
+                '"version": "1.0"',
+                file_schema_section,
+                'Literal \'"version": "1.0"\' deve permanecer preservado em File schema.',
+            )
+            schema_plain = _plain_normalized(file_schema_section)
+            self.assertRegex(
+                schema_plain,
+                PROGRESS_THREE_STATUS_RULE_RE,
+                "Regra estrita dos 3 estados (todo, in-progress, done) deve permanecer intacta em File schema.",
+            )
+
+        status_section = _extract_markdown_section(
+            progress_text,
+            r"Status\s+semantics",
+            level=2,
+        )
+        with self.subTest(doc=_rel(PROGRESS_TRACKER_SKILL_PATH), check="status_semantics"):
+            for status in PROGRESS_TRACKER_STATUSES:
+                self.assertIn(
+                    f"`{status}`",
+                    status_section,
+                    f"Status canônico `{status}` ausente em Status semantics.",
+                )
+            self.assertIn(
+                "orchestrator-builder",
+                status_section,
+                "Semântica de status de orchestrator-builder ausente em Status semantics.",
+            )
+
+        # 2. Lock POSIX (mkdir docs/prd_map_progress.lock) preservado
+        write_protocol_section = _extract_markdown_section(
+            progress_text,
+            r"Write\s+protocol",
+            level=2,
+        )
+        with self.subTest(doc=_rel(PROGRESS_TRACKER_SKILL_PATH), check="posix_lock_protocol"):
+            self.assertIn(
+                "mkdir docs/prd_map_progress.lock",
+                write_protocol_section,
+                "Lock POSIX via 'mkdir docs/prd_map_progress.lock' ausente em Write protocol.",
+            )
+            self.assertIn(
+                "mv docs/prd_map_progress.json.tmp docs/prd_map_progress.json",
+                write_protocol_section,
+                "Renomeação atômica do roadmap ausente em Write protocol.",
+            )
+            self.assertIn(
+                "rm -rf docs/prd_map_progress.lock",
+                write_protocol_section,
+                "Liberação do lock POSIX ausente em Write protocol.",
+            )
+
+        # 3. Single-writer: Allowed writers (single-project) e Forbidden writers
+        single_project_section = _extract_markdown_section(
+            progress_text,
+            r"Escritores\s+no\s+modo\s+single-project",
+            level=3,
+        )
+        allowed_marker = "**Allowed writers**"
+        forbidden_marker = "**Forbidden writers**"
+        allowed_pos = single_project_section.find(allowed_marker)
+        forbidden_pos = single_project_section.find(forbidden_marker)
+        self.assertNotEqual(allowed_pos, -1, "Bloco '**Allowed writers**' ausente em progress-tracker/SKILL.md.")
+        self.assertNotEqual(forbidden_pos, -1, "Bloco '**Forbidden writers**' ausente em progress-tracker/SKILL.md.")
+        self.assertLess(
+            allowed_pos,
+            forbidden_pos,
+            "'**Allowed writers**' deve preceder '**Forbidden writers**'.",
+        )
+        allowed_block = single_project_section[allowed_pos:forbidden_pos]
+        forbidden_block = single_project_section[forbidden_pos:]
+
+        with self.subTest(doc=_rel(PROGRESS_TRACKER_SKILL_PATH), check="allowed_writers_orchestrator"):
+            for writer in ("prd-builder", "spec-builder", "feature-builder", "orchestrator-builder"):
+                self.assertIn(
+                    f"| `{writer}` |",
+                    allowed_block,
+                    f"Linha de `{writer}` ausente na tabela Allowed writers.",
+                )
+            orch_rows = [
+                line
+                for line in allowed_block.splitlines()
+                if line.strip().startswith("| `orchestrator-builder` |")
+            ]
+            self.assertEqual(
+                len(orch_rows),
+                1,
+                "Tabela Allowed writers deve conter exatamente uma linha para `orchestrator-builder`.",
+            )
+            orch_row = orch_rows[0]
+            orch_row_plain = _plain_normalized(orch_row)
+            self.assertRegex(
+                orch_row_plain,
+                ORCHESTRATOR_ALLOWED_SINGLE_ONLY_RE,
+                "Entrada de orchestrator-builder em Allowed writers deve restringir escopo exclusivamente ao modo single-project.",
+            )
+            self.assertRegex(
+                orch_row_plain,
+                ORCHESTRATOR_NO_SOLUTION_OR_CONCURRENT_WRITER_RE,
+                "Entrada de orchestrator-builder deve proibir uso em mode=solution e em concorrência com spec-builder ou feature-builder.",
+            )
+            for field in ("specPath", "status", "note", "updatedAt", "decisions"):
+                self.assertIn(
+                    f"`{field}`",
+                    orch_row,
+                    f"Campo permitido `{field}` ausente na entrada de orchestrator-builder em Allowed writers.",
+                )
+            self.assertIn(
+                "mkdir docs/prd_map_progress.lock",
+                orch_row,
+                "Entrada de orchestrator-builder deve exigir o lock POSIX 'mkdir docs/prd_map_progress.lock'.",
+            )
+            self.assertIn(
+                "spec-worker",
+                orch_row,
+                "Entrada de orchestrator-builder deve vedar escrita por spec-worker.",
+            )
+            self.assertIn(
+                "work-unit",
+                orch_row,
+                "Entrada de orchestrator-builder deve vedar escrita por workers work-unit.",
+            )
+
+        forbidden_plain = _plain_normalized(forbidden_block)
+        with self.subTest(doc=_rel(PROGRESS_TRACKER_SKILL_PATH), check="forbidden_writers"):
+            self.assertRegex(
+                forbidden_plain,
+                FORBIDDEN_WORKERS_ROADMAP_WRITE_RE,
+                "Forbidden writers deve proibir explicitamente escrita em docs/prd_map_progress.json por spec-worker e workers work-unit.",
+            )
+            self.assertRegex(
+                forbidden_plain,
+                FORBIDDEN_ORCHESTRATOR_IN_SOLUTION_RE,
+                "Forbidden writers deve proibir explicitamente orchestrator-builder de escrever em docs/prd_map_progress.json em mode=solution.",
+            )
+            self.assertIn(
+                "Any sub-agent dispatched in parallel",
+                forbidden_block,
+                "Proibição geral de escrita por subagentes paralelos deve permanecer em Forbidden writers.",
+            )
+
+    def test_sdd_builder_on_demand_routing_parity_three_trees(self) -> None:
+        """TC10 (AC9): paridade nas 3 árvores de sdd-builder, frontmatters por host e precedência de solução."""
+        claude_text = _read_text(CLAUDE_SDD_BUILDER_PATH)
+        copilot_text = _read_text(COPILOT_SDD_BUILDER_PATH)
+        antigravity_text = _read_text(ANTIGRAVITY_SDD_BUILDER_PATH)
+
+        claude_fm_raw, claude_body = _split_frontmatter_and_body(claude_text, CLAUDE_SDD_BUILDER_PATH)
+        copilot_fm_raw, copilot_body = _split_frontmatter_and_body(copilot_text, COPILOT_SDD_BUILDER_PATH)
+        antigravity_fm_raw, antigravity_body = _split_frontmatter_and_body(
+            antigravity_text,
+            ANTIGRAVITY_SDD_BUILDER_PATH,
+        )
+
+        claude_scalars, claude_lists = _parse_frontmatter_structure(claude_fm_raw)
+        copilot_scalars, copilot_lists = _parse_frontmatter_structure(copilot_fm_raw)
+        antigravity_scalars, antigravity_lists = _parse_frontmatter_structure(antigravity_fm_raw)
+
+        # 1. Frontmatter Claude/Cursor (agents/sdd-builder.md)
+        with self.subTest(doc=_rel(CLAUDE_SDD_BUILDER_PATH), check="claude_frontmatter"):
+            self.assertEqual(claude_scalars.get("name"), "sdd-builder")
+            self.assertIn(
+                "sdd-builder-plugin:orchestrator-builder",
+                claude_lists.get("skills", []),
+                "skills: de agents/sdd-builder.md deve conter 'sdd-builder-plugin:orchestrator-builder'.",
+            )
+            self.assertIn(
+                "sdd-builder-plugin:solution-builder",
+                claude_lists.get("skills", []),
+                "skills: de agents/sdd-builder.md deve preservar 'sdd-builder-plugin:solution-builder'.",
+            )
+
+        # 2. Frontmatter Antigravity (antigravity-agents/sdd-builder.md)
+        with self.subTest(doc=_rel(ANTIGRAVITY_SDD_BUILDER_PATH), check="antigravity_frontmatter"):
+            self.assertEqual(antigravity_scalars.get("name"), "sdd-builder")
+            self.assertIn(
+                "sdd-builder-plugin:orchestrator-builder",
+                antigravity_lists.get("skills", []),
+                "skills: de antigravity-agents/sdd-builder.md deve conter 'sdd-builder-plugin:orchestrator-builder'.",
+            )
+            self.assertNotIn(
+                "tools",
+                antigravity_scalars,
+                "antigravity-agents/sdd-builder.md não pode declarar campo 'tools:' no frontmatter.",
+            )
+            self.assertNotIn(
+                "tools",
+                antigravity_lists,
+                "antigravity-agents/sdd-builder.md não pode declarar lista 'tools:' no frontmatter.",
+            )
+            for forbidden_tool in CLAUDE_CODE_FORBIDDEN_TOOLS:
+                self.assertNotRegex(
+                    antigravity_fm_raw,
+                    rf"\b{re.escape(forbidden_tool)}\b",
+                    f"Ferramenta proibida do Claude Code {forbidden_tool!r} encontrada no frontmatter de antigravity-agents/sdd-builder.md.",
+                )
+
+        # 3. Frontmatter Copilot CLI (copilot-agents/sdd-builder.agent.md)
+        with self.subTest(doc=_rel(COPILOT_SDD_BUILDER_PATH), check="copilot_frontmatter"):
+            self.assertEqual(copilot_scalars.get("name"), "sdd-builder")
+            self.assertNotIn(
+                "model",
+                copilot_scalars,
+                "copilot-agents/sdd-builder.agent.md não pode conter campo 'model:'.",
+            )
+            self.assertNotIn(
+                "skills",
+                copilot_scalars,
+                "copilot-agents/sdd-builder.agent.md não pode conter campo 'skills:'.",
+            )
+            self.assertNotIn(
+                "skills",
+                copilot_lists,
+                "copilot-agents/sdd-builder.agent.md não pode conter lista 'skills:'.",
+            )
+            raw_copilot_tools = copilot_scalars.get("tools", "")
+            self.assertTrue(
+                raw_copilot_tools,
+                "copilot-agents/sdd-builder.agent.md deve declarar campo 'tools' em formato JSON array.",
+            )
+            parsed_copilot_tools = json.loads(raw_copilot_tools)
+            self.assertIsInstance(parsed_copilot_tools, list)
+            assert isinstance(parsed_copilot_tools, list)
+            self.assertTrue(
+                parsed_copilot_tools and all(isinstance(t, str) and t == t.lower() for t in parsed_copilot_tools),
+                "Campo 'tools' de copilot-agents/sdd-builder.agent.md deve ser lista JSON não vazia em minúsculas.",
+            )
+
+        # 4. Paridade byte-a-byte dos corpos nas 3 árvores
+        with self.subTest(check="body_byte_for_byte_parity"):
+            self.assertEqual(
+                claude_body,
+                copilot_body,
+                "Corpo de copilot-agents/sdd-builder.agent.md diverge de agents/sdd-builder.md.",
+            )
+            self.assertEqual(
+                claude_body,
+                antigravity_body,
+                "Corpo de antigravity-agents/sdd-builder.md diverge de agents/sdd-builder.md.",
+            )
+
+        # 5. Ordem estrita no corpo: Roteamento de solução -> Diagnóstico single-project -> orchestrator-builder
+        with self.subTest(check="solution_precedence_before_on_demand_orchestrator"):
+            solution_pos = claude_body.find("## Roteamento de solução")
+            single_project_pos = claude_body.find("## Diagnóstico inicial do modo single-project")
+            first_orchestrator_pos = claude_body.find("orchestrator-builder")
+
+            self.assertNotEqual(solution_pos, -1, "Seção '## Roteamento de solução' ausente no corpo de sdd-builder.")
+            self.assertNotEqual(
+                single_project_pos,
+                -1,
+                "Seção '## Diagnóstico inicial do modo single-project' ausente no corpo de sdd-builder.",
+            )
+            self.assertNotEqual(
+                first_orchestrator_pos,
+                -1,
+                "Referência a 'orchestrator-builder' ausente no corpo de sdd-builder.",
+            )
+            self.assertLess(
+                solution_pos,
+                single_project_pos,
+                "'## Roteamento de solução' deve preceder o bloco single-project.",
+            )
+            self.assertLess(
+                single_project_pos,
+                first_orchestrator_pos,
+                "Roteamento para 'orchestrator-builder' deve aparecer exclusivamente após o bloco single-project (nunca no bloco de solução).",
+            )
+
+            solution_section = _extract_markdown_section(
+                claude_body,
+                r"Roteamento\s+de\s+solu[çc][aã]o",
+                level=2,
+            )
+            self.assertNotIn(
+                "orchestrator-builder",
+                solution_section,
+                "Seção '## Roteamento de solução' não deve referenciar nem ser alterada por 'orchestrator-builder'.",
+            )
+            for multi_marker in (
+                "solution-builder",
+                "docs/solutions/*/solution.json",
+                "sdd-solution-builder",
+                "Não aplique o fallback inline local no contexto da solução",
+            ):
+                self.assertIn(
+                    multi_marker,
+                    solution_section,
+                    f"Marcador do fluxo multiprojeto {multi_marker!r} ausente em '## Roteamento de solução'.",
+                )
+
+            routing_table = _extract_markdown_section(
+                claude_body,
+                r"Tabela\s+de\s+roteamento",
+                level=2,
+            )
+            self.assertIn("sdd-builder-plugin:orchestrator-builder", routing_table)
+            self.assertIn("sob demanda", routing_table)
+            self.assertIn("exclusivo para projeto único", routing_table)
+
+            pipeline_section = _extract_markdown_section(
+                claude_body,
+                r"Pipeline\s+cont[íi]nuo",
+                level=3,
+            )
+            pipeline_plain = _plain_normalized(pipeline_section)
+            for marker in (
+                "sdd-builder-plugin:orchestrator-builder",
+                "sob demanda",
+                "sdd-solution-builder",
+                "precedência absoluta",
+                "scope=local-only",
+            ):
+                self.assertIn(
+                    marker,
+                    pipeline_section,
+                    f"Marcador {marker!r} ausente na subseção de pipeline contínuo do corpo de sdd-builder.",
+                )
+            self.assertRegex(
+                pipeline_plain,
+                SDD_BUILDER_ORCH_NO_SOLUTION_RE,
+                "Subseção de pipeline contínuo deve proibir acionamento de orchestrator-builder em mode=solution e diretório neutro.",
+            )
 
 
 if __name__ == "__main__":
