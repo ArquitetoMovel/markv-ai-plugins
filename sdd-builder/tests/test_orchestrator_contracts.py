@@ -1,0 +1,1071 @@
+"""Suíte de testes determinística para contratos do orchestrator-builder (F09).
+
+Cobre os casos de teste contratuais da Fase 1 da feature F09 (TC01–TC08)
+utilizando exclusivamente Python 3.9+ stdlib e unittest.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unittest
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
+
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+SKILLS_DIR = PLUGIN_ROOT / "skills"
+
+ORCHESTRATOR_SKILL_DIR = SKILLS_DIR / "orchestrator-builder"
+ORCHESTRATOR_SKILL_PATH = ORCHESTRATOR_SKILL_DIR / "SKILL.md"
+DAG_SCHEDULER_PATH = ORCHESTRATOR_SKILL_DIR / "references" / "dag-scheduler.md"
+
+AGENT_TREE_GLOBS: Tuple[Tuple[str, str], ...] = (
+    ("agents", "sdd-*.md"),
+    ("copilot-agents", "sdd-*.agent.md"),
+    ("antigravity-agents", "sdd-*.md"),
+)
+EXPECTED_AGENT_COUNT = 13
+
+DAG_STATES: Tuple[str, ...] = (
+    "queued",
+    "spec_running",
+    "spec_ready",
+    "dev_running",
+    "integrating",
+    "verifying",
+    "done",
+    "blocked",
+)
+WIP_PRIORITY_ORDER: Tuple[str, ...] = (
+    "verifying",
+    "integrating",
+    "dev_running",
+    "spec_ready",
+    "spec_running",
+)
+SUBAGENT_TOOL_REGISTRY_VALUES: Tuple[str, ...] = (
+    "nativo-compatível",
+    "incompatível-claude-tools",
+    "não-aplicável",
+)
+DYNAMIC_SUBAGENT_FALLBACK_VALUES: Tuple[str, ...] = (
+    "disponível (define_subagent)",
+    "indisponível",
+)
+
+LAYER1_RUN_PATH = "<git-common-dir>/sdd-runs/<run-id>/"
+
+FRONTMATTER_RE = re.compile(
+    r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)",
+    re.DOTALL,
+)
+MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
+INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+
+# Regexes contratuais (TC01–TC08)
+SINGLE_PROJECT_SCOPE_RE = re.compile(
+    r"(?:projeto\s+[úu]nico|[úu]nico\s+reposit[óo]rio)",
+    re.IGNORECASE,
+)
+FORBID_MODE_SOLUTION_IN_DESC_RE = re.compile(
+    r"(?:nunca|n[aã]o)\s+[^.]{0,80}mode=solution",
+    re.IGNORECASE,
+)
+STEP_ZERO_BEFORE_READ_RE = re.compile(
+    r"antes\s+de\s+ler\s+docs/PRD\.md[^.]{0,140}(?:muta[çc][aã]o|escrita)",
+    re.IGNORECASE,
+)
+NEUTRAL_DIR_REFUSE_RE = re.compile(
+    r"Diret[óo]rio\s+neutro[^|]{0,140}\|\s*Recusar[^|]{0,140}sdd-solution-builder",
+    re.IGNORECASE,
+)
+MODE_SOLUTION_REFUSE_RE = re.compile(
+    r"(?:mode=solution[^|]{0,60}pedido\s+multiprojeto|pedido\s+multiprojeto[^|]{0,60}mode=solution)"
+    r"[^|]{0,40}\|\s*Recusar",
+    re.IGNORECASE,
+)
+FORBID_SUB_ORCHESTRATOR_SOLUTION_RE = re.compile(
+    r"(?:nunca|n[aã]o)\s+atua\w*\s+como\s+sub-orquestrador\s+(?:dentro\s+de|de)\s+mode=solution",
+    re.IGNORECASE,
+)
+FORBID_TWO_COORDINATORS_RE = re.compile(
+    r"(?:nem|n[aã]o|nunca)[^.]{0,40}dois\s+coordenadores\s+globais\s+concorrentes",
+    re.IGNORECASE,
+)
+PARTICIPANT_DEFAULT_REDIRECT_RE = re.compile(
+    r"SEM\s+escopo\s+local\s+expl[íi]cito[^|]{0,40}\|\s*Redirecionar\s+por\s+padr[aã]o[^|]{0,80}sdd-solution-builder",
+    re.IGNORECASE,
+)
+LOCAL_ONLY_READ_ONLY_RE = re.compile(
+    r"(?:ler|l[êe])\s+(?:docs/solutions/<id>/)?solution\.json[^.]{0,60}somente\s+leitura"
+    r"|somente\s+leitura[^.]{0,100}docs/solutions/<id>/solution\.json",
+    re.IGNORECASE,
+)
+LOCAL_ONLY_FORBID_EDIT_SOLUTIONS_RE = re.compile(
+    r"(?:proibir|proibido)[^.]{0,100}(?:edi[çc][aã]o|tocar|criar,\s*editar)[^.]{0,80}docs/solutions/",
+    re.IGNORECASE,
+)
+LOCAL_ONLY_BLOCK_EXTERNAL_PROVIDER_RE = re.compile(
+    r"(?:marcar?\s+como\s+blocked[^.]{0,100}provider\s+externo\s+pendente[^.]{0,40}projectId:Fxx"
+    r"|provider\s+externo\s+estiver\s+pendente[^.]{0,80}marca\s+\w+\s+como\s+blocked[^.]{0,120}projectId:Fxx)",
+    re.IGNORECASE,
+)
+FLAT_SCHEDULER_RE = re.compile(
+    r"(?:flat\s+scheduler|agendador\s+DAG\s+plano)",
+    re.IGNORECASE,
+)
+FORBID_NESTED_SUBORCHESTRATORS_RE = re.compile(
+    r"(?:nunca|n[aã]o|proibido)[^.]{0,40}despach\w*[^.]{0,20}sdd-spec-builder"
+    r"[^.]{0,30}(?:ou|nem)\s+sdd-feature-builder[^.]{0,40}sub-orquestradores",
+    re.IGNORECASE,
+)
+CONCURRENCY_CAP_RE = re.compile(
+    r"min\(\s*max-workers\s*,\s*workerSlotCap\s*\)"
+)
+SLOT_RECYCLING_RE = re.compile(
+    r"(?:recicl\w*\s+(?:de\s+slot|o\s+slot|seu\s+slot)|reciclagem\s+estrita\s+por\s+unidade)",
+    re.IGNORECASE,
+)
+FORBID_WORKER_REUSE_RE = re.compile(
+    r"proibid[ao]\s+(?:a\s+)?reutiliza\w*\s+(?:um\s+|de\s+)?worker\s+entre\s+features\s+ou\s+entre\s+pap[ée]is",
+    re.IGNORECASE,
+)
+WIP_PRIORITY_INLINE_RE = re.compile(
+    r"verifying\s*>\s*integrating\s*>\s*dev_running\s*>\s*spec_ready\s*>\s*spec_running"
+)
+SPEC_BARRIER_DEPS_DONE_RE = re.compile(
+    r"(?:deps\(Fx\)[^.]{0,80}done[^.]{0,60}(?:integrad\w*\s+(?:na\s+branch\s+principal|no\s+HEAD|em_HEAD))"
+    r"|state\(u\)\s*==\s*done\s*[∧&]\s*integrado_em_HEAD\(u\))",
+    re.IGNORECASE,
+)
+FOUNDATION_SEQUENTIAL_RE = re.compile(
+    r"(?:greenfield[^.]{0,60}Partial\s+Foundation|Partial\s+Foundation[^.]{0,60}greenfield)"
+    r"[^.]{0,160}Foundation[^.]{0,120}(?:estritamente\s+sequencial|sequ[êe]ncia\s+estrita)",
+    re.IGNORECASE,
+)
+DEV_BARRIER_NO_WAIT_WAVE_RE = re.compile(
+    r"(?:n[aã]o\s+aguard\w*[^.]{0,120}outras\s+(?:specs|features)[^.]{0,80}mesma\s+onda"
+    r"|dev\(Fx\)\s+n[aã]o\s+aguarda\s+a\s+conclus[aã]o\s+de\s+spec\(Fy\)[^.]{0,80}mesma\s+onda)",
+    re.IGNORECASE,
+)
+LITERAL_TOOL_REGISTRY_ERROR_RE = re.compile(
+    r"unknown component:\s*tool\b.{0,40}\bnot found in registry\b",
+    re.IGNORECASE,
+)
+FORBID_INLINE_WHEN_DEFINE_SUBAGENT_AVAILABLE_RE = re.compile(
+    r"quando\s+define_subagent\s+estiver\s+dispon[íi]vel[^.]{0,120}proibido\s+degradar\s+para\s+execu[çc][aã]o\s+inline",
+    re.IGNORECASE,
+)
+CONTROLLED_SINGLE_PROJECT_DEGRADATION_RE = re.compile(
+    r"exclusivamente\s+em\s+projeto\s+[úu]nico[^.]{0,80}nunca\s+em\s+mode=solution[^.]{0,80}degrada[çc][aã]o[^.]{0,60}controlada",
+    re.IGNORECASE,
+)
+CHECKPOINT_30_PCT_RE = re.compile(
+    r"(?:≤|<=)\s*30%\s+de\s+contexto\s+livre[^.]{0,220}checkpoint\.md",
+    re.IGNORECASE,
+)
+ROLLOVER_20_PCT_RE = re.compile(
+    r"(?:rollover.{0,40}(?:≤|<=)\s*20%\s+de\s+contexto\s+livre"
+    r"|(?:≤|<=)\s*20%\s+de\s+contexto\s+livre.{0,240}(?:rollover|pare.{0,60}despach))",
+    re.IGNORECASE,
+)
+INCREMENTAL_CLOSING_RE = re.compile(
+    r"fechamento\s+incremental",
+    re.IGNORECASE,
+)
+SPEC_FAIL_TODO_NO_SPECPATH_RE = re.compile(
+    r"mant[ée](?:nha|m)\s+status:\s*\"?todo\"?[^.]{0,80}n[aã]o\s+grav[ae]\s+specPath",
+    re.IGNORECASE,
+)
+DEV_FAIL_IN_PROGRESS_NOTE_RE = re.compile(
+    r"mant[ée](?:nha|m)\s+status:\s*\"?in-progress\"?[^.]{0,100}note.{0,80}nunca\s+(?:marque\s+|promove.{0,40})done",
+    re.IGNORECASE,
+)
+PROPAGATE_BLOCKED_ONLY_DEPENDENTS_RE = re.compile(
+    r"propag\w*\s+(?:state:\s*\"?)?blocked\"?\s+(?:apenas|exclusivamente)\s+(?:aos|para\s+cada)[^.]{0,100}"
+    r"(?:dependentes\s+diretos\s+e\s+transitivos|Fy\s*∈\s*D\(Fx\))",
+    re.IGNORECASE,
+)
+INDEPENDENT_BRANCHES_CONTINUE_RE = re.compile(
+    r"(?:ramos\s+independentes[^.]{0,80}continuam\s+(?:executando\s+)?normalmente"
+    r"|feature\s+independente[^.]{0,140}ramos\s+continuam\s+normalmente)",
+    re.IGNORECASE,
+)
+
+
+def _rel(path: Path) -> str:
+    """Retorna o caminho relativo à raiz do plugin para mensagens concisas."""
+    return path.relative_to(PLUGIN_ROOT).as_posix()
+
+
+def _read_text(path: Path) -> str:
+    """Lê arquivo Markdown em UTF-8 garantindo sua existência."""
+    if not path.is_file():
+        raise AssertionError(f"Arquivo esperado não encontrado: {_rel(path)}")
+    return path.read_text(encoding="utf-8")
+
+
+def _plain_normalized(text: str) -> str:
+    """Remove ênfase Markdown simples e normaliza espaços/quebras de linha."""
+    stripped = text.replace("**", "").replace("`", "")
+    return re.sub(r"\s+", " ", stripped).strip()
+
+
+def _parse_frontmatter(content: str, path: Path) -> Dict[str, str]:
+    """Faz parse minimalista (stdlib pura) do frontmatter YAML de uma skill."""
+    match = FRONTMATTER_RE.match(content)
+    if match is None:
+        raise AssertionError(
+            f"Frontmatter YAML delimitado por '---' ausente ou malformado em {_rel(path)}."
+        )
+    lines = match.group(1).splitlines()
+    data: Dict[str, str] = {}
+    idx = 0
+    while idx < len(lines):
+        raw_line = lines[idx]
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            idx += 1
+            continue
+        key_match = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", raw_line)
+        if key_match is None:
+            idx += 1
+            continue
+        key = key_match.group(1).strip()
+        value = key_match.group(2).strip()
+        if value in (">", ">-", "|", "|-"):
+            folded = value.startswith(">")
+            block_lines: List[str] = []
+            idx += 1
+            while idx < len(lines):
+                sub = lines[idx]
+                if sub and not sub[0].isspace():
+                    break
+                block_lines.append(sub.strip())
+                idx += 1
+            joiner = " " if folded else "\n"
+            data[key] = joiner.join(part for part in block_lines if part).strip()
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        data[key] = value
+        idx += 1
+    return data
+
+
+def _strip_fenced_blocks(content: str) -> str:
+    """Remove blocos de código cercados (``` ou ~~~) preservando o restante."""
+    kept: List[str] = []
+    fence_re = re.compile(r"^\s*(`{3,}|~{3,})")
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for line in content.splitlines():
+        fence_match = fence_re.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len:
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+            continue
+        if not in_fence:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def _extract_relative_markdown_links(content: str) -> List[str]:
+    """Extrai destinos relativos de links Markdown fora de blocos e trechos de código."""
+    without_fences = _strip_fenced_blocks(content)
+    without_inline_code = INLINE_CODE_RE.sub("", without_fences)
+    links: List[str] = []
+    for raw_target in MARKDOWN_LINK_RE.findall(without_inline_code):
+        target = raw_target.strip()
+        if not target or target.startswith("#"):
+            continue
+        if target.startswith(("http://", "https://", "mailto:")):
+            continue
+        clean_target = target.split("#", 1)[0].strip()
+        if clean_target:
+            links.append(clean_target)
+    return links
+
+
+def _extract_markdown_section(content: str, heading_pattern: str, level: int) -> str:
+    """Extrai o conteúdo de uma seção Markdown respeitando blocos cercados."""
+    lines = content.splitlines()
+    start_re = re.compile(rf"^#{{{level}}}\s+{heading_pattern}", re.IGNORECASE)
+    stop_re = re.compile(rf"^#{{1,{level}}}\s+")
+    fence_re = re.compile(r"^\s*(`{3,}|~{3,})")
+
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    start_idx: Optional[int] = None
+
+    for idx, line in enumerate(lines):
+        fence_match = fence_re.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len:
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+            continue
+
+        if in_fence:
+            continue
+
+        if start_idx is None:
+            if start_re.match(line):
+                start_idx = idx
+        elif stop_re.match(line):
+            return "\n".join(lines[start_idx:idx])
+
+    if start_idx is None:
+        raise AssertionError(
+            f"Seção Markdown nível {level} correspondente a {heading_pattern!r} não encontrada."
+        )
+    return "\n".join(lines[start_idx:])
+
+
+def _extract_fenced_blocks(section_text: str, lang: Optional[str] = None) -> List[str]:
+    """Extrai blocos de código cercados (``` ou ~~~) de uma seção Markdown."""
+    blocks: List[str] = []
+    lines = section_text.splitlines()
+    fence_re = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    block_lang = ""
+    buf: List[str] = []
+
+    for line in lines:
+        match = fence_re.match(line)
+        if match:
+            marker = match.group(1)
+            info = match.group(2).strip()
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                block_lang = info.split()[0].lower() if info else ""
+                buf = []
+                continue
+            if marker[0] == fence_char and len(marker) >= fence_len and not info:
+                if lang is None or block_lang == lang.lower():
+                    blocks.append("\n".join(buf))
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+                block_lang = ""
+                buf = []
+                continue
+        if in_fence:
+            buf.append(line)
+
+    return blocks
+
+
+def _assert_ordered_tokens(
+    testcase: unittest.TestCase,
+    text: str,
+    tokens: Sequence[str],
+    context: str,
+) -> None:
+    """Garante que todos os tokens aparecem em ordem estritamente crescente em `text`."""
+    cursor = -1
+    for token in tokens:
+        pos = text.find(token, cursor + 1)
+        testcase.assertNotEqual(
+            pos,
+            -1,
+            f"Token {token!r} ausente ou fora de ordem em {context}.",
+        )
+        cursor = pos
+
+
+class TestOrchestratorContracts(unittest.TestCase):
+    """Valida contratos estruturais e operacionais da skill orchestrator-builder (TC01–TC08)."""
+
+    def test_orchestrator_skill_frontmatter_and_structure(self) -> None:
+        """TC01 (AC1): frontmatter YAML, links válidos, referência dag-scheduler e exatamente 13 agentes."""
+        skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
+        dag_text = _read_text(DAG_SCHEDULER_PATH)
+
+        # 1. Frontmatter YAML de skills/orchestrator-builder/SKILL.md
+        frontmatter = _parse_frontmatter(skill_text, ORCHESTRATOR_SKILL_PATH)
+        with self.subTest(check="frontmatter"):
+            self.assertEqual(
+                frontmatter.get("name"),
+                "orchestrator-builder",
+                "Campo 'name' do frontmatter deve ser exatamente 'orchestrator-builder'.",
+            )
+            description = frontmatter.get("description", "").strip()
+            self.assertTrue(
+                description,
+                "Campo 'description' do frontmatter de orchestrator-builder/SKILL.md não pode ser vazio.",
+            )
+            self.assertRegex(
+                description,
+                SINGLE_PROJECT_SCOPE_RE,
+                "Descrição do frontmatter deve delimitar explicitamente escopo single-project em pt-BR.",
+            )
+            self.assertIn(
+                "solution-builder",
+                description,
+                "Descrição do frontmatter deve referenciar precedência do solution-builder.",
+            )
+            self.assertRegex(
+                description,
+                FORBID_MODE_SOLUTION_IN_DESC_RE,
+                "Descrição do frontmatter deve proibir uso em mode=solution.",
+            )
+
+        # 2. Existência de references/dag-scheduler.md e link relativo em SKILL.md
+        skill_links = _extract_relative_markdown_links(skill_text)
+        dag_links = _extract_relative_markdown_links(dag_text)
+        with self.subTest(check="dag_scheduler_reference"):
+            self.assertTrue(
+                DAG_SCHEDULER_PATH.is_file(),
+                f"Referência esperada não encontrada: {_rel(DAG_SCHEDULER_PATH)}.",
+            )
+            self.assertIn(
+                "references/dag-scheduler.md",
+                skill_links,
+                "SKILL.md deve conter link relativo explícito para references/dag-scheduler.md.",
+            )
+
+        # 3. Todos os links relativos Markdown em SKILL.md e dag-scheduler.md apontam para arquivos reais
+        for doc_path, links in (
+            (ORCHESTRATOR_SKILL_PATH, skill_links),
+            (DAG_SCHEDULER_PATH, dag_links),
+        ):
+            with self.subTest(check="relative_links", doc=_rel(doc_path)):
+                self.assertTrue(
+                    links,
+                    f"Nenhum link relativo Markdown encontrado em {_rel(doc_path)}.",
+                )
+                for target in links:
+                    resolved = (doc_path.parent / target).resolve()
+                    self.assertTrue(
+                        resolved.is_file(),
+                        f"Link relativo quebrado em {_rel(doc_path)}: {target!r} -> {resolved}.",
+                    )
+
+        # 4. Exatamente 13 agentes sincronizados nas 3 árvores (sem 14º agente)
+        for tree_dir, pattern in AGENT_TREE_GLOBS:
+            with self.subTest(check="agent_count", tree=tree_dir):
+                tree_path = PLUGIN_ROOT / tree_dir
+                self.assertTrue(
+                    tree_path.is_dir(),
+                    f"Diretório de agentes ausente: {tree_dir}.",
+                )
+                matched_files = sorted(tree_path.glob(pattern))
+                self.assertEqual(
+                    len(matched_files),
+                    EXPECTED_AGENT_COUNT,
+                    f"Esperados exatamente {EXPECTED_AGENT_COUNT} agentes em {tree_dir}/{pattern}; "
+                    f"encontrados {len(matched_files)}: {[p.name for p in matched_files]}.",
+                )
+                self.assertFalse(
+                    any("orchestrator" in p.name for p in matched_files),
+                    f"Nenhum 14º agente orchestrator deve ser criado em {tree_dir}/.",
+                )
+
+    def test_solution_builder_precedence_step_zero(self) -> None:
+        """TC02 (AC2): Passo 0 antes de leituras/escritas, sonda de solução e precedência absoluta."""
+        skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
+
+        # Passo 0 deve aparecer antes do Passo 1
+        step_0_pos = skill_text.find("## Passo 0:")
+        step_1_pos = skill_text.find("## Passo 1:")
+        self.assertNotEqual(step_0_pos, -1, "Seção '## Passo 0:' ausente em orchestrator-builder/SKILL.md.")
+        self.assertNotEqual(step_1_pos, -1, "Seção '## Passo 1:' ausente em orchestrator-builder/SKILL.md.")
+        self.assertLess(
+            step_0_pos,
+            step_1_pos,
+            "Passo 0 deve preceder o Passo 1 (leitura de PRD, roadmap e pré-voo).",
+        )
+
+        step_0 = _extract_markdown_section(skill_text, r"Passo\s+0:", level=2)
+        step_0_plain = _plain_normalized(step_0)
+
+        with self.subTest(check="step_zero_before_reads_and_writes"):
+            self.assertRegex(
+                step_0_plain,
+                STEP_ZERO_BEFORE_READ_RE,
+                "Passo 0 deve exigir execução antes de ler docs/PRD.md ou realizar qualquer mutação em disco.",
+            )
+
+        with self.subTest(check="solution_probe_paths"):
+            self.assertIn(
+                "docs/solutions/*/solution.json",
+                step_0,
+                "Passo 0 deve sondar docs/solutions/*/solution.json no projeto atual.",
+            )
+            self.assertIn(
+                "./*/docs/solutions/*/solution.json",
+                step_0,
+                "Passo 0 deve sondar ./ */docs/solutions/*/solution.json nos filhos imediatos.",
+            )
+            self.assertIn(
+                "filhos imediatos",
+                step_0_plain,
+                "Passo 0 deve verificar explicitamente projetos filhos imediatos.",
+            )
+
+        with self.subTest(check="refusal_and_redirection"):
+            self.assertRegex(
+                step_0_plain,
+                NEUTRAL_DIR_REFUSE_RE,
+                "Passo 0 deve recusar execução em diretório neutro e redirecionar para sdd-solution-builder.",
+            )
+            self.assertRegex(
+                step_0_plain,
+                MODE_SOLUTION_REFUSE_RE,
+                "Passo 0 deve recusar invocação com mode=solution ou pedido multiprojeto.",
+            )
+            self.assertRegex(
+                step_0_plain,
+                FORBID_SUB_ORCHESTRATOR_SOLUTION_RE,
+                "Passo 0 deve proibir explicitamente atuar como sub-orquestrador dentro de mode=solution.",
+            )
+            self.assertRegex(
+                step_0_plain,
+                FORBID_TWO_COORDINATORS_RE,
+                "Passo 0 deve proibir explicitamente manter dois coordenadores globais concorrentes.",
+            )
+            self.assertIn(
+                "Nenhuma escrita",
+                step_0_plain,
+                "Recusas do Passo 0 devem garantir zero escritas em disco.",
+            )
+
+    def test_participant_project_local_scope_blocks_pending_external_links(self) -> None:
+        """TC03 (AC2): projeto participante redireciona por padrão e bloqueia providers externos em scope=local-only."""
+        skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
+        dag_text = _read_text(DAG_SCHEDULER_PATH)
+
+        # 1. SKILL.md — Passo 0 (Cenários 3 e 4)
+        step_0 = _extract_markdown_section(skill_text, r"Passo\s+0:", level=2)
+        step_0_plain = _plain_normalized(step_0)
+
+        with self.subTest(doc=_rel(ORCHESTRATOR_SKILL_PATH), check="default_redirect_without_local_scope"):
+            self.assertRegex(
+                step_0_plain,
+                PARTICIPANT_DEFAULT_REDIRECT_RE,
+                "Projeto participante sem escopo local explícito deve redirecionar por padrão para sdd-solution-builder.",
+            )
+            self.assertIn(
+                "scope=local-only",
+                step_0,
+                "Passo 0 deve documentar a opção explícita scope=local-only.",
+            )
+
+        with self.subTest(doc=_rel(ORCHESTRATOR_SKILL_PATH), check="local_only_contract"):
+            self.assertRegex(
+                step_0_plain,
+                LOCAL_ONLY_READ_ONLY_RE,
+                "Sob scope=local-only, SKILL.md deve exigir leitura de solution.json em modo somente leitura.",
+            )
+            self.assertIn(
+                "links",
+                step_0,
+                "Sob scope=local-only, SKILL.md deve listar links potencialmente afetados.",
+            )
+            self.assertRegex(
+                step_0_plain,
+                LOCAL_ONLY_BLOCK_EXTERNAL_PROVIDER_RE,
+                "Sob scope=local-only, SKILL.md deve marcar como blocked consumidoras com provider externo pendente (projectId:Fxx).",
+            )
+            self.assertRegex(
+                step_0_plain,
+                LOCAL_ONLY_FORBID_EDIT_SOLUTIONS_RE,
+                "SKILL.md deve proibir editar arquivos em docs/solutions/.",
+            )
+
+        # 2. dag-scheduler.md — Seção 5.4 (Links Externos em scope=local-only)
+        section_5_4 = _extract_markdown_section(
+            dag_text,
+            r"5\.4\s+Links\s+Externos\s+em\s+Projeto\s+Participante",
+            level=3,
+        )
+        section_5_4_plain = _plain_normalized(section_5_4)
+
+        with self.subTest(doc=_rel(DAG_SCHEDULER_PATH), check="section_5_4_local_only"):
+            self.assertIn("scope=local-only", section_5_4)
+            self.assertIn("docs/solutions/<id>/solution.json", section_5_4)
+            self.assertIn("projectId:Fxx", section_5_4)
+            self.assertRegex(
+                section_5_4_plain,
+                LOCAL_ONLY_READ_ONLY_RE,
+                "Seção 5.4 de dag-scheduler.md deve exigir leitura de solution.json em modo somente leitura.",
+            )
+            self.assertRegex(
+                section_5_4_plain,
+                LOCAL_ONLY_FORBID_EDIT_SOLUTIONS_RE,
+                "Seção 5.4 de dag-scheduler.md deve proibir edição em docs/solutions/.",
+            )
+            self.assertRegex(
+                section_5_4_plain,
+                LOCAL_ONLY_BLOCK_EXTERNAL_PROVIDER_RE,
+                "Seção 5.4 de dag-scheduler.md deve marcar consumidora com provider externo pendente (projectId:Fxx) como blocked.",
+            )
+            self.assertIn(
+                "blocked_reason",
+                section_5_4,
+                "Seção 5.4 de dag-scheduler.md deve exigir blocked_reason rastreável.",
+            )
+
+    def test_flat_dag_scheduler_single_slot_pool_and_priority(self) -> None:
+        """TC04 (AC3): flat scheduler sem sub-orquestradores, pool único, reciclagem e prioridade WIP."""
+        skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
+        dag_text = _read_text(DAG_SCHEDULER_PATH)
+
+        for path, text in (
+            (ORCHESTRATOR_SKILL_PATH, skill_text),
+            (DAG_SCHEDULER_PATH, dag_text),
+        ):
+            plain = _plain_normalized(text)
+            with self.subTest(doc=_rel(path), check="flat_scheduler_and_pool"):
+                self.assertRegex(
+                    plain,
+                    FLAT_SCHEDULER_RE,
+                    f"Modelo flat scheduler / agendador DAG plano ausente em {_rel(path)}.",
+                )
+                self.assertRegex(
+                    plain,
+                    FORBID_NESTED_SUBORCHESTRATORS_RE,
+                    f"Proibição de despachar sdd-spec-builder ou sdd-feature-builder como sub-orquestradores ausente em {_rel(path)}.",
+                )
+                self.assertRegex(
+                    plain,
+                    CONCURRENCY_CAP_RE,
+                    f"Pool único min(max-workers, workerSlotCap) ausente em {_rel(path)}.",
+                )
+                self.assertIn(
+                    "cleanContextParam",
+                    text,
+                    f"Uso obrigatório de cleanContextParam ausente em {_rel(path)}.",
+                )
+                self.assertRegex(
+                    plain,
+                    SLOT_RECYCLING_RE,
+                    f"Reciclagem de slot por unidade ausente em {_rel(path)}.",
+                )
+                self.assertRegex(
+                    plain,
+                    FORBID_WORKER_REUSE_RE,
+                    f"Proibição de reutilização de worker entre features/papéis ausente em {_rel(path)}.",
+                )
+
+        # Ordem estrita de prioridade WIP e desempate em SKILL.md (Seção 2.2)
+        skill_2_2 = _extract_markdown_section(
+            skill_text,
+            r"2\.2\s+M[áa]quina\s+de\s+Estados\s+e\s+Prioridade\s+WIP",
+            level=3,
+        )
+        skill_2_2_plain = _plain_normalized(skill_2_2)
+        with self.subTest(doc=_rel(ORCHESTRATOR_SKILL_PATH), check="wip_priority_and_tiebreak"):
+            self.assertRegex(
+                skill_2_2_plain,
+                WIP_PRIORITY_INLINE_RE,
+                "Ordem estrita 'verifying > integrating > dev_running > spec_ready > spec_running' ausente em SKILL.md.",
+            )
+            _assert_ordered_tokens(
+                self,
+                skill_2_2_plain.lower(),
+                ("menor onda", "maior prioridade", "menor id"),
+                f"{_rel(ORCHESTRATOR_SKILL_PATH)} (Seção 2.2 — desempate)",
+            )
+
+        # Ordem estrita de prioridade WIP e desempate em dag-scheduler.md (Seção 4)
+        dag_section_4 = _extract_markdown_section(
+            dag_text,
+            r"4\.\s+Ordem\s+Estrita\s+de\s+Prioriza[çc][aã]o\s+WIP",
+            level=2,
+        )
+        dag_4_1 = _extract_markdown_section(
+            dag_text,
+            r"4\.1\s+Crit[ée]rio\s+de\s+Desempate",
+            level=3,
+        )
+        with self.subTest(doc=_rel(DAG_SCHEDULER_PATH), check="wip_priority_table_and_tiebreak"):
+            _assert_ordered_tokens(
+                self,
+                dag_section_4,
+                WIP_PRIORITY_ORDER,
+                f"{_rel(DAG_SCHEDULER_PATH)} (Seção 4 — tabela WIP)",
+            )
+            _assert_ordered_tokens(
+                self,
+                _plain_normalized(dag_4_1).lower(),
+                ("menor onda", "maior prioridade", "menor id"),
+                f"{_rel(DAG_SCHEDULER_PATH)} (Seção 4.1 — desempate)",
+            )
+
+    def test_dag_barriers_preserve_pattern_discovery_and_unlock_dev(self) -> None:
+        """TC05 (AC4): Barreira de Spec preserva Pattern Discovery/Foundation e Barreira de Dev libera pós-spec."""
+        skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
+        dag_text = _read_text(DAG_SCHEDULER_PATH)
+
+        for path, text in (
+            (ORCHESTRATOR_SKILL_PATH, skill_text),
+            (DAG_SCHEDULER_PATH, dag_text),
+        ):
+            plain = _plain_normalized(text)
+            with self.subTest(doc=_rel(path), check="spec_barrier"):
+                self.assertIn(
+                    "Pattern Discovery",
+                    text,
+                    f"Preservação de Pattern Discovery ausente em {_rel(path)}.",
+                )
+                self.assertRegex(
+                    plain,
+                    SPEC_BARRIER_DEPS_DONE_RE,
+                    f"Barreira de Spec exigindo dependências done e integradas no HEAD ausente em {_rel(path)}.",
+                )
+                self.assertRegex(
+                    plain,
+                    FOUNDATION_SEQUENTIAL_RE,
+                    f"Regra de Foundation sequencial em greenfield/Partial Foundation ausente em {_rel(path)}.",
+                )
+
+            with self.subTest(doc=_rel(path), check="dev_barrier"):
+                for token in (
+                    "Step 5",
+                    "specPath",
+                    "base_commit",
+                    "git worktree add",
+                    "worktrees=auto",
+                    "worktrees=off",
+                ):
+                    self.assertIn(
+                        token,
+                        text,
+                        f"Marcador da Barreira de Dev {token!r} ausente em {_rel(path)}.",
+                    )
+                self.assertRegex(
+                    plain,
+                    DEV_BARRIER_NO_WAIT_WAVE_RE,
+                    f"Liberação imediata de dev(Fx) sem aguardar outras specs da mesma onda ausente em {_rel(path)}.",
+                )
+
+    def test_define_subagent_fallback_and_no_inline_degradation(self) -> None:
+        """TC06 (AC5): capacidades, protocolo define_subagent, EnableWriteTools por papel e proibição de inline."""
+        skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
+
+        section_1_3 = _extract_markdown_section(
+            skill_text,
+            r"1\.3\s+Capacidades\s+do\s+Harness",
+            level=3,
+        )
+        with self.subTest(check="capabilities_in_section_1_3"):
+            self.assertIn("subagentToolRegistry", section_1_3)
+            for value in SUBAGENT_TOOL_REGISTRY_VALUES:
+                self.assertIn(
+                    value,
+                    section_1_3,
+                    f"Valor {value!r} de subagentToolRegistry ausente na Seção 1.3 de SKILL.md.",
+                )
+            self.assertIn("dynamicSubagentFallback", section_1_3)
+            for value in DYNAMIC_SUBAGENT_FALLBACK_VALUES:
+                self.assertIn(
+                    value,
+                    section_1_3,
+                    f"Valor {value!r} de dynamicSubagentFallback ausente na Seção 1.3 de SKILL.md.",
+                )
+
+        section_1_5 = _extract_markdown_section(
+            skill_text,
+            r"1\.5\s+Protocolo\s+Oficial\s+de\s+Fallback\s+via\s+`?define_subagent`?",
+            level=3,
+        )
+        section_1_5_plain = _plain_normalized(section_1_5)
+
+        with self.subTest(check="fallback_trigger_and_primitive"):
+            self.assertRegex(
+                section_1_5_plain,
+                LITERAL_TOOL_REGISTRY_ERROR_RE,
+                "Gatilho literal 'unknown component: tool ... not found in registry' ausente na Seção 1.5.",
+            )
+            for token in (
+                "define_subagent",
+                "EnableWriteTools",
+                "model: inherit",
+                "cleanContextParam",
+                "tool-registry-fallback",
+                "Desvios de Orquestração",
+                "reason",
+                "requeue_opportunity",
+            ):
+                self.assertIn(
+                    token,
+                    section_1_5,
+                    f"Token obrigatório do fallback {token!r} ausente na Seção 1.5 de SKILL.md.",
+                )
+
+        # Mapeamento exato de EnableWriteTools por papel
+        role_patterns: Tuple[Tuple[str, str], ...] = (
+            (
+                "spec-builder-worker",
+                r"spec-builder-worker\s*[→>-]+\s*EnableWriteTools:\s*true",
+            ),
+            (
+                "<stack>-specialist-worker",
+                r"<stack>-specialist-worker\s*[→>-]+\s*EnableWriteTools:\s*true",
+            ),
+            (
+                "test-authoring",
+                r"test-specialist-worker\s*[→>-]+\s*EnableWriteTools:\s*true[^.\n]{0,80}test-authoring",
+            ),
+            (
+                "test-execution",
+                r"test-specialist-worker\s*[→>-]+\s*EnableWriteTools:\s*false\s+e\s+write_files:\s*\[\][^.\n]{0,80}test-execution",
+            ),
+            (
+                "diagnostic-worker",
+                r"diagnostic-worker\s*[→>-]+\s*EnableWriteTools:\s*false\s+e\s+write_files:\s*\[\]",
+            ),
+        )
+        for role_label, pattern in role_patterns:
+            with self.subTest(check="enable_write_tools_mapping", role=role_label):
+                self.assertRegex(
+                    section_1_5_plain,
+                    pattern,
+                    f"Mapeamento de EnableWriteTools incorreto ou ausente para {role_label} na Seção 1.5.",
+                )
+
+        with self.subTest(check="no_inline_and_controlled_degradation"):
+            self.assertRegex(
+                section_1_5_plain,
+                FORBID_INLINE_WHEN_DEFINE_SUBAGENT_AVAILABLE_RE,
+                "Proibição de degradar para execução inline quando define_subagent está disponível ausente na Seção 1.5.",
+            )
+            self.assertRegex(
+                section_1_5_plain,
+                CONTROLLED_SINGLE_PROJECT_DEGRADATION_RE,
+                "Degradação controlada restrita a projeto único (nunca mode=solution) quando indisponível ausente na Seção 1.5.",
+            )
+
+    def test_unified_state_machine_layer1_ledger_and_rollover(self) -> None:
+        """TC07 (AC6): 8 estados, campos aditivos, JSON válido de ledger.json, ≤30% checkpoint e ≤20% rollover."""
+        skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
+        dag_text = _read_text(DAG_SCHEDULER_PATH)
+
+        # 1. Presença dos 8 estados, campos aditivos, Camada 1, gatilhos ≤30% / ≤20% e fechamento incremental
+        for path, text in (
+            (ORCHESTRATOR_SKILL_PATH, skill_text),
+            (DAG_SCHEDULER_PATH, dag_text),
+        ):
+            plain = _plain_normalized(text)
+            with self.subTest(doc=_rel(path), check="eight_states_and_additive_fields"):
+                for state in DAG_STATES:
+                    self.assertIn(
+                        state,
+                        text,
+                        f"Estado formal {state!r} ausente em {_rel(path)}.",
+                    )
+                for field in ("pipeline_mode", "feature_states", "stage"):
+                    self.assertIn(
+                        field,
+                        text,
+                        f"Campo aditivo {field!r} ausente em {_rel(path)}.",
+                    )
+                self.assertIn(
+                    LAYER1_RUN_PATH,
+                    text,
+                    f"Caminho canônico da Camada 1 ({LAYER1_RUN_PATH}) ausente em {_rel(path)}.",
+                )
+                self.assertIn(
+                    "checkpoint.md",
+                    text,
+                    f"Referência a checkpoint.md ausente em {_rel(path)}.",
+                )
+                self.assertRegex(
+                    plain,
+                    CHECKPOINT_30_PCT_RE,
+                    f"Gatilho de checkpoint ≤ 30% de contexto livre ausente em {_rel(path)}.",
+                )
+                self.assertRegex(
+                    plain,
+                    ROLLOVER_20_PCT_RE,
+                    f"Gatilho de rollover ≤ 20% de contexto livre ausente em {_rel(path)}.",
+                )
+                self.assertRegex(
+                    plain,
+                    INCREMENTAL_CLOSING_RE,
+                    f"Regra de fechamento incremental por feature ausente em {_rel(path)}.",
+                )
+
+        # 2. Parse estrito via json.loads do exemplo de ledger.json em dag-scheduler.md (Seção 6.1)
+        section_6_1 = _extract_markdown_section(
+            dag_text,
+            r"6\.1\s+Campos\s+Aditivos\s+Retrocompat[íi]veis\s+de\s+`?ledger\.json`?",
+            level=3,
+        )
+        json_blocks = _extract_fenced_blocks(section_6_1, lang="json")
+        with self.subTest(doc=_rel(DAG_SCHEDULER_PATH), check="ledger_json_example"):
+            self.assertTrue(
+                json_blocks,
+                "Bloco de exemplo ```json de ledger.json ausente na Seção 6.1 de dag-scheduler.md.",
+            )
+            ledger_data: Dict[str, object] = json.loads(json_blocks[0])
+            self.assertEqual(
+                ledger_data.get("pipeline_mode"),
+                "continuous-spec-dev",
+                "pipeline_mode no exemplo de ledger.json deve ser 'continuous-spec-dev'.",
+            )
+
+            feature_states = ledger_data.get("feature_states")
+            self.assertIsInstance(feature_states, dict)
+            assert isinstance(feature_states, dict)
+            self.assertTrue(
+                feature_states,
+                "feature_states no exemplo de ledger.json não pode ser vazio.",
+            )
+            for feature_id, entry in feature_states.items():
+                self.assertIsInstance(entry, dict, f"Entrada feature_states[{feature_id!r}] deve ser objeto.")
+                assert isinstance(entry, dict)
+                self.assertIn(
+                    entry.get("state"),
+                    DAG_STATES,
+                    f"Estado inválido em feature_states[{feature_id!r}]: {entry.get('state')!r}.",
+                )
+                for req_key in ("depends_on", "spec_commit", "worktree", "blocked_reason"):
+                    self.assertIn(
+                        req_key,
+                        entry,
+                        f"Chave {req_key!r} ausente em feature_states[{feature_id!r}].",
+                    )
+
+            units = ledger_data.get("units")
+            self.assertIsInstance(units, list)
+            assert isinstance(units, list)
+            self.assertTrue(units, "units[] no exemplo de ledger.json não pode ser vazio.")
+            observed_stages = set()
+            for unit in units:
+                self.assertIsInstance(unit, dict)
+                assert isinstance(unit, dict)
+                stage = unit.get("stage")
+                self.assertIn(
+                    stage,
+                    ("spec", "dev"),
+                    f"units[].stage inválido no exemplo de ledger.json: {stage!r}.",
+                )
+                observed_stages.add(stage)
+            self.assertEqual(
+                observed_stages,
+                {"spec", "dev"},
+                "Exemplo de ledger.json deve demonstrar unidades com stage 'spec' e 'dev'.",
+            )
+
+            capabilities = ledger_data.get("capabilities")
+            self.assertIsInstance(capabilities, dict)
+            assert isinstance(capabilities, dict)
+            self.assertIn("subagentToolRegistry", capabilities)
+            self.assertIn(
+                capabilities["subagentToolRegistry"],
+                SUBAGENT_TOOL_REGISTRY_VALUES,
+            )
+            self.assertIn("dynamicSubagentFallback", capabilities)
+            self.assertIn(
+                capabilities["dynamicSubagentFallback"],
+                DYNAMIC_SUBAGENT_FALLBACK_VALUES,
+            )
+
+        # 3. Template estendido de checkpoint.md na Seção 6.2
+        section_6_2 = _extract_markdown_section(
+            dag_text,
+            r"6\.2\s+Template\s+Estendido\s+de\s+`?checkpoint\.md`?",
+            level=3,
+        )
+        checkpoint_blocks = _extract_fenced_blocks(section_6_2, lang="markdown")
+        with self.subTest(doc=_rel(DAG_SCHEDULER_PATH), check="checkpoint_template"):
+            self.assertTrue(
+                checkpoint_blocks,
+                "Template ```markdown de checkpoint.md ausente na Seção 6.2 de dag-scheduler.md.",
+            )
+            checkpoint_template = checkpoint_blocks[0]
+            for marker in (
+                "continuous-spec-dev",
+                "Estado DAG",
+                "Spec Commit",
+                "Stage",
+                "subagentToolRegistry",
+                "dynamicSubagentFallback",
+            ):
+                self.assertIn(
+                    marker,
+                    checkpoint_template,
+                    f"Marcador {marker!r} ausente no template de checkpoint.md (Seção 6.2).",
+                )
+
+    def test_failure_isolation_and_branch_blocking_in_dag(self) -> None:
+        """TC08 (AC7): isolamento de falhas em spec(Fx)/dev(Fx) e propagação restrita ao subgrafo dependente."""
+        skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
+        dag_text = _read_text(DAG_SCHEDULER_PATH)
+
+        skill_3_2 = _extract_markdown_section(
+            skill_text,
+            r"3\.2\s+Isolamento\s+de\s+Falhas",
+            level=3,
+        )
+        dag_section_5 = _extract_markdown_section(
+            dag_text,
+            r"5\.\s+Isolamento\s+de\s+Falhas",
+            level=2,
+        )
+
+        for label, section_text in (
+            (f"{_rel(ORCHESTRATOR_SKILL_PATH)}#3.2", skill_3_2),
+            (f"{_rel(DAG_SCHEDULER_PATH)}#5", dag_section_5),
+        ):
+            plain = _plain_normalized(section_text)
+            with self.subTest(doc=label, check="spec_failure_keeps_todo"):
+                self.assertRegex(
+                    plain,
+                    SPEC_FAIL_TODO_NO_SPECPATH_RE,
+                    f"Falha em spec(Fx) deve manter status: todo sem gravar specPath em {label}.",
+                )
+            with self.subTest(doc=label, check="dev_hard_fail_keeps_in_progress"):
+                self.assertRegex(
+                    plain,
+                    DEV_FAIL_IN_PROGRESS_NOTE_RE,
+                    f"Hard-fail em dev(Fx) deve manter status: in-progress com motivo em note (nunca done) em {label}.",
+                )
+                self.assertIn(
+                    "retries",
+                    plain.lower(),
+                    f"Referência ao limite de retries em hard-fail ausente em {label}.",
+                )
+            with self.subTest(doc=label, check="selective_propagation_and_continuity"):
+                self.assertIn(
+                    "dependentes diretos e transitivos",
+                    plain.lower(),
+                    f"Referência explícita a dependentes diretos e transitivos ausente em {label}.",
+                )
+                self.assertRegex(
+                    plain,
+                    PROPAGATE_BLOCKED_ONLY_DEPENDENTS_RE,
+                    f"Propagação de blocked restrita a dependentes diretos e transitivos ausente em {label}.",
+                )
+                self.assertRegex(
+                    plain,
+                    INDEPENDENT_BRANCHES_CONTINUE_RE,
+                    f"Continuidade normal de ramos independentes do DAG ausente em {label}.",
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
