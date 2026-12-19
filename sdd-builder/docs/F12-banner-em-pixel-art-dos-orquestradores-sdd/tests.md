@@ -129,8 +129,8 @@
 - **Alvo:** `sdd-builder/tests/test_banner_contracts.py::TestBannerContracts::test_banner_charset_and_robot_landmarks`
 - **Tipo:** unit
 - **Pré-condições:** Desenho canônico presente na referência.
-- **Passos:** Inspecionar linhas do bloco: antena, cabeça, orelhas, olhos, nariz em T, boca em grade e `SDD`.
-- **Resultado esperado:** O desenho permanece legível como pixel art monoespaçada com os landmarks do PRD.
+- **Passos:** Conferir a simetria das primeiras 22 colunas, a antena centralizada, as orelhas, os olhos sólidos, o sorriso e o texto `SDD` nas colunas 27 a 51 das linhas 7 a 11.
+- **Resultado esperado:** O robô Retro Arcade e as letras de `SDD` preservam as proporções do PRD em 13 linhas de até 51 colunas.
 - **Cobre:** AC 1 e AC 4.
 
 ### TC15 — Negativo: desenho alterado ou skill sem bloco falha o contrato

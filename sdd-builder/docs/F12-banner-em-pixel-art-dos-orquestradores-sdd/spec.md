@@ -255,22 +255,22 @@ Não há API HTTP. Os contratos abaixo substituem endpoints: invocação de skil
 O bloco abaixo é normativo. Espaços à esquerda fazem parte da silhueta. A cerca usa `text`.
 
 ```text
-        ▄▄▄▄
-        █▀▀█
-        ▀██▀
-         ██
-   ▄▄▄▄▄▄██▄▄▄▄▄▄          █▀▀▀█  █▀▀▀▄  █▀▀▀▄
-  ████████████████         █      █   █  █   █
-▄████ ▄██▄  ▄██▄ ████▄     ▀▀▀█   █   █  █   █
-█████ █  █  █  █ █████         █  █   █  █   █
-█████ ▀██▀  ▀██▀ █████     █▄▄▄█  █▄▄▄▀  █▄▄▄▀
-▀████    ▄██▄    ████▀
-  ████ █ ██ █ ██ ████
-  ██████████████████
-   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+          ▄▄
+         ████
+          ▀▀
+          ██
+    ▄▄▄▄▄▄██▄▄▄▄▄▄
+  ▄████████████████▄
+  ██              ██      ▄█████▄  ██████▄  ██████▄
+████  ████  ████  ████    ██   ▀▀  ██   ██  ██   ██
+████  ████  ████  ████    ▀█████▄  ██   ██  ██   ██
+████              ████    ▄▄   ██  ██   ██  ██   ██
+  ██   ▀▄▄▄▄▄▄▀   ██      ▀█████▀  ██████▀  ██████▀
+  ▀████████████████▀
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 ```
 
-Requisitos do ícone, observáveis no desenho: cabeça quadrada, antena, orelhas laterais, olhos com moldura, nariz em T, boca em grade, texto `SDD` à direita em pixel art.
+O banner **Retro Arcade** ocupa 13 linhas e até 51 colunas. O robô é simétrico nas primeiras 22 colunas, com antena centralizada, orelhas laterais, olhos sólidos e sorriso. As letras largas de `SDD` começam na coluna 27 e ocupam as linhas 7 a 11.
 
 ### 5.3 Regras de emissão
 

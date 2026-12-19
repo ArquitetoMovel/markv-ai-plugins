@@ -161,7 +161,7 @@ Exemplos:
 
 ## Banner em pixel art dos orquestradores
 
-A identidade visual dos dois orquestradores é um banner canônico em blocos Unicode (`SDD` + ícone robótico), documentado em [banner.md](skills/solution-builder/references/banner.md). O desenho vive na referência e nas skills `solution-builder` e `orchestrator-builder`; os agentes `sdd-solution-builder` e `sdd-builder` instruem a emissão sem copiar o bloco.
+O banner [Retro Arcade](skills/solution-builder/references/banner.md) mostra um robô sorridente ao lado das letras `SDD` em blocos Unicode. O desenho ocupa 13 linhas e até 51 colunas. A referência e as skills `solution-builder` e `orchestrator-builder` contêm o mesmo desenho. Os agentes `sdd-solution-builder` e `sdd-builder` instruem a emissão sem copiar o bloco.
 
 **Onde aparece.** Na primeira resposta do chat de cada invocação de `solution-builder` / `sdd-solution-builder` e de `orchestrator-builder` / `sdd-orchestrator-builder`, antes de descoberta, entrevista, plano, Passo 0 ou bloqueio. Quando `sdd-builder` passa a conduzir como um desses dois orquestradores, a primeira resposta dessa condução também inclui o banner.
 

@@ -19,6 +19,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = PLUGIN_ROOT / "skills"
 PRD_PATH = PLUGIN_ROOT / "docs" / "PRD.md"
+SPEC_PATH = PLUGIN_ROOT / "docs" / "F12-banner-em-pixel-art-dos-orquestradores-sdd" / "spec.md"
 README_PATH = PLUGIN_ROOT / "README.md"
 BANNER_PATH = SKILLS_DIR / "solution-builder" / "references" / "banner.md"
 SOLUTION_SKILL_PATH = SKILLS_DIR / "solution-builder" / "SKILL.md"
@@ -34,8 +35,8 @@ EXPECTED_OPENCODE_RESOURCE_COUNT = 8
 EXPECTED_BANNER_LINES = 13
 ALLOWED_BANNER_CHARS = frozenset(" █▀▄▓")
 DISTINCTIVE_SILHOUETTE = "▄▄▄▄▄▄██▄▄▄▄▄▄"
-DISTINCTIVE_SDD = "█▀▀▀█  █▀▀▀▄  █▀▀▀▄"
-BANNER_ANTENNA_LINE = "        ▄▄▄▄"
+DISTINCTIVE_SDD = "▄█████▄  ██████▄  ██████▄"
+BANNER_ANTENNA_LINE = "          ▄▄"
 
 SHARED_SKILLS: Tuple[str, ...] = (
     "solution-builder",
@@ -269,6 +270,7 @@ class TestBannerContracts(unittest.TestCase):
         self.assertTrue(BANNER_PATH.is_file(), f"Referência ausente: {BANNER_PATH}")
         banner_text = read_utf8(BANNER_PATH)
         block = self._assert_banner_identity(banner_text, "references/banner.md")
+        self._assert_banner_identity(read_utf8(SPEC_PATH), "F12/spec.md")
         self.assertEqual(block.splitlines()[0], BANNER_ANTENNA_LINE)
         self.assertEqual(len(self.prd_banner.splitlines()), EXPECTED_BANNER_LINES)
         self._assert_charset(self.prd_banner, "PRD Seção 6 F12")
@@ -522,26 +524,30 @@ class TestBannerContracts(unittest.TestCase):
         self.assertIn("7 skills", readme)
 
     def test_banner_charset_and_robot_landmarks(self) -> None:
-        """TC14: charset Unicode e landmarks do robô + SDD."""
+        """TC14: simetria e traços do robô Retro Arcade e posição de SDD."""
         block = self._assert_banner_identity(read_utf8(BANNER_PATH), "banner.md")
         lines = block.splitlines()
         self._assert_charset(block, "banner.md")
-        joined = "\n".join(lines)
-        self.assertIn("▄▄▄▄", lines[0], "Antena ausente.")
-        self.assertIn("█▀▀█", lines[1], "Cabeça quadrada ausente.")
-        self.assertIn("▄████", joined, "Orelha esquerda ausente.")
-        self.assertIn("████▄", joined, "Orelha direita ausente.")
-        self.assertIn("█  █  █  █", joined, "Olhos com moldura ausentes.")
-        self.assertIn("▀██▀", joined, "Nariz em T ausente.")
-        self.assertIn("█ ██ █ ██", joined, "Boca em grade ausente.")
-        self.assertIn(DISTINCTIVE_SDD, joined, "Texto SDD ausente.")
-        self.assertTrue(any(char in joined for char in "█▀▄"))
-        self.assertNotIn("▓", joined)
+        for number, line in enumerate(lines, start=1):
+            robot = line[:22].ljust(22)
+            self.assertEqual(robot, robot[::-1], f"Robô assimétrico na linha {number}.")
+            if 7 <= number <= 11:
+                self.assertEqual(len(line), 51)
+                self.assertEqual(line[22:26], "    ")
+            else:
+                self.assertLessEqual(len(line), 22)
+        self.assertEqual(lines[:4], [BANNER_ANTENNA_LINE, "         ████", "          ▀▀", "          ██"])
+        self.assertEqual(lines[5], "  ▄████████████████▄")
+        for line in lines[7:9]:
+            self.assertEqual(line[:22], "████  ████  ████  ████", "Olhos ou orelhas alterados.")
+        self.assertEqual(lines[10][:20], "  ██   ▀▄▄▄▄▄▄▀   ██", "Sorriso alterado.")
+        self.assertEqual(lines[6][26:], DISTINCTIVE_SDD)
+        self.assertNotIn("▓", block)
 
     def test_altered_or_missing_banner_fails_contract(self) -> None:
         """TC15: fixture com linha alterada ou skill sem bloco falha as asserções de identidade."""
         altered_lines = self.prd_banner.splitlines()
-        altered_lines[3] = "         █▄"
+        altered_lines[3] = "          █▄"
         altered_block = "\n".join(altered_lines)
         altered_fixture = f"```text\n{altered_block}\n```\n"
         with self.assertRaises(AssertionError):

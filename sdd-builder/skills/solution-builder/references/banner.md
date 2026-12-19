@@ -16,23 +16,24 @@ esquerda fazem parte da silhueta. A cerca usa `text`.
 ## Desenho canônico
 
 O desenho é a cópia literal da Seção 6 do PRD e da Seção 5.2 da especificação F12.
-Requisitos observáveis: cabeça quadrada, antena, orelhas laterais, olhos com moldura,
-nariz em T, boca em grade e texto `SDD` à direita em pixel art.
+O banner **Retro Arcade** ocupa 13 linhas e até 51 colunas. O robô é simétrico nas
+primeiras 22 colunas, com antena centralizada, orelhas laterais, olhos sólidos e
+sorriso. As letras largas de `SDD` começam na coluna 27 e ocupam as linhas 7 a 11.
 
 ```text
-        ▄▄▄▄
-        █▀▀█
-        ▀██▀
-         ██
-   ▄▄▄▄▄▄██▄▄▄▄▄▄          █▀▀▀█  █▀▀▀▄  █▀▀▀▄
-  ████████████████         █      █   █  █   █
-▄████ ▄██▄  ▄██▄ ████▄     ▀▀▀█   █   █  █   █
-█████ █  █  █  █ █████         █  █   █  █   █
-█████ ▀██▀  ▀██▀ █████     █▄▄▄█  █▄▄▄▀  █▄▄▄▀
-▀████    ▄██▄    ████▀
-  ████ █ ██ █ ██ ████
-  ██████████████████
-   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+          ▄▄
+         ████
+          ▀▀
+          ██
+    ▄▄▄▄▄▄██▄▄▄▄▄▄
+  ▄████████████████▄
+  ██              ██      ▄█████▄  ██████▄  ██████▄
+████  ████  ████  ████    ██   ▀▀  ██   ██  ██   ██
+████  ████  ████  ████    ▀█████▄  ██   ██  ██   ██
+████              ████    ▄▄   ██  ██   ██  ██   ██
+  ██   ▀▄▄▄▄▄▄▀   ██      ▀█████▀  ██████▀  ██████▀
+  ▀████████████████▀
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 ```
 
 O charset permitido no desenho é `█`, `▀`, `▄` e espaço. `▓` permanece permitido para
