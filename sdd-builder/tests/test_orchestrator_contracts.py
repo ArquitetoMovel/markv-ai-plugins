@@ -1,7 +1,7 @@
-"""Suíte de testes determinística para contratos do orchestrator-builder (F09).
+"""Suíte de testes determinística para contratos do orchestrator-builder (F09 / F10 TC14).
 
-Cobre os casos de teste contratuais da feature F09 (TC01–TC12)
-utilizando exclusivamente Python 3.9+ stdlib e unittest.
+Cobre os casos de teste contratuais da feature F09 (TC01–TC12) e a regressão
+contratual alinhada à F10 (TC14) utilizando exclusivamente Python 3.9+ stdlib e unittest.
 """
 
 from __future__ import annotations
@@ -74,14 +74,29 @@ WIP_PRIORITY_ORDER: Tuple[str, ...] = (
     "spec_ready",
     "spec_running",
 )
+READ_ONLY_SHELL_CAPABILITY_VALUES: Tuple[str, ...] = (
+    "desacoplado",
+    "acoplado-a-write-tools",
+    "indisponível",
+)
 SUBAGENT_TOOL_REGISTRY_VALUES: Tuple[str, ...] = (
     "nativo-compatível",
     "incompatível-claude-tools",
+    "silent-tool-starvation",
     "não-aplicável",
 )
 DYNAMIC_SUBAGENT_FALLBACK_VALUES: Tuple[str, ...] = (
     "disponível (define_subagent)",
+    "disponível (<primitiva>)",
     "indisponível",
+)
+DEVIATION_ACTIONABILITY_VALUES: Tuple[str, ...] = (
+    "user-action",
+    "harness-limitation",
+)
+EXECUTABLE_REQUEUE_COMMAND = (
+    "python3 sdd-builder/scripts/antigravity_packaging.py "
+    "--export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force"
 )
 WORK_UNIT_ROLES: Tuple[str, ...] = (
     "implementation",
@@ -895,7 +910,7 @@ class TestOrchestratorContracts(unittest.TestCase):
                 )
 
     def test_define_subagent_fallback_and_no_inline_degradation(self) -> None:
-        """TC06 (AC5): capacidades, protocolo define_subagent, EnableWriteTools por papel e proibição de inline."""
+        """TC06 (AC5) + F10 TC14 (AC3/AC4/AC7): 8 capacidades, workers sem colisão, readOnlyShellCapability e sem inline."""
         skill_text = _read_text(ORCHESTRATOR_SKILL_PATH)
 
         section_1_3 = _extract_markdown_section(
@@ -903,7 +918,21 @@ class TestOrchestratorContracts(unittest.TestCase):
             r"1\.3\s+Capacidades\s+do\s+Harness",
             level=3,
         )
+        section_1_3_plain = _plain_normalized(section_1_3)
         with self.subTest(check="capabilities_in_section_1_3"):
+            self.assertRegex(
+                section_1_3_plain,
+                r"8\s+capacidades\s+operacionais",
+                "Seção 1.3 de SKILL.md deve declarar explicitamente as 8 capacidades operacionais.",
+            )
+            self.assertIn("harnessToolProfile", section_1_3)
+            self.assertIn("readOnlyShellCapability", section_1_3)
+            for value in READ_ONLY_SHELL_CAPABILITY_VALUES:
+                self.assertIn(
+                    value,
+                    section_1_3,
+                    f"Valor {value!r} de readOnlyShellCapability ausente na Seção 1.3 de SKILL.md.",
+                )
             self.assertIn("subagentToolRegistry", section_1_3)
             for value in SUBAGENT_TOOL_REGISTRY_VALUES:
                 self.assertIn(
@@ -937,10 +966,16 @@ class TestOrchestratorContracts(unittest.TestCase):
                 "EnableWriteTools",
                 "model: inherit",
                 "cleanContextParam",
+                "silent-tool-starvation",
+                "readOnlyShellCapability",
                 "tool-registry-fallback",
+                "readonly-shell-elevation",
+                "unit_id",
+                "actionability",
                 "Desvios de Orquestração",
                 "reason",
                 "requeue_opportunity",
+                EXECUTABLE_REQUEUE_COMMAND,
             ):
                 self.assertIn(
                     token,
@@ -948,27 +983,35 @@ class TestOrchestratorContracts(unittest.TestCase):
                     f"Token obrigatório do fallback {token!r} ausente na Seção 1.5 de SKILL.md.",
                 )
 
-        # Mapeamento exato de EnableWriteTools por papel
+        # Mapeamento exato de workers canônicos sem colisão de nomes e EnableWriteTools por papel
         role_patterns: Tuple[Tuple[str, str], ...] = (
             (
                 "spec-builder-worker",
-                r"spec-builder-worker\s*[→>-]+\s*EnableWriteTools:\s*true",
+                r"spec-builder-worker\s*[→>-]+\s*EnableWriteTools:\s*true[^.\n]{0,80}spec-worker",
             ),
             (
                 "<stack>-specialist-worker",
-                r"<stack>-specialist-worker\s*[→>-]+\s*EnableWriteTools:\s*true",
+                r"<stack>-specialist-worker\s*[→>-]+\s*EnableWriteTools:\s*true[^.\n]{0,80}implementation",
             ),
             (
-                "test-authoring",
-                r"test-specialist-worker\s*[→>-]+\s*EnableWriteTools:\s*true[^.\n]{0,80}test-authoring",
+                "test-author-worker",
+                r"test-author-worker\s*[→>-]+\s*EnableWriteTools:\s*true[^.\n]{0,80}test-authoring",
             ),
             (
-                "test-execution",
-                r"test-specialist-worker\s*[→>-]+\s*EnableWriteTools:\s*false\s+e\s+write_files:\s*\[\][^.\n]{0,80}test-execution",
+                "prd-reviewer-worker",
+                r"prd-reviewer-worker\s*[→>-]+\s*EnableWriteTools:\s*false\s+e\s+write_files:\s*\[\]",
             ),
             (
-                "diagnostic-worker",
-                r"diagnostic-worker\s*[→>-]+\s*EnableWriteTools:\s*false\s+e\s+write_files:\s*\[\]",
+                "diagnostic-readonly-worker",
+                r"diagnostic-readonly-worker\s*[→>-]+\s*EnableWriteTools:\s*false\s+e\s+write_files:\s*\[\][^.\n]{0,80}diagnostic",
+            ),
+            (
+                "test-runner-worker",
+                r"test-runner-worker\s*[→>-]+\s*[^.\n]{0,60}test-execution[^.\n]{0,40}write_files:\s*\[\]",
+            ),
+            (
+                "diagnostic-shell-worker",
+                r"diagnostic-shell-worker\s*[→>-]+\s*[^\n]{0,120}diagnostic[^\n]{0,120}write_files:\s*\[\]",
             ),
         )
         for role_label, pattern in role_patterns:
@@ -977,6 +1020,42 @@ class TestOrchestratorContracts(unittest.TestCase):
                     section_1_5_plain,
                     pattern,
                     f"Mapeamento de EnableWriteTools incorreto ou ausente para {role_label} na Seção 1.5.",
+                )
+
+        with self.subTest(check="zero_collided_legacy_worker_names"):
+            for legacy_name in ("test-specialist-worker", "diagnostic-worker"):
+                self.assertNotIn(
+                    legacy_name,
+                    section_1_5,
+                    f"Nome colidido legado {legacy_name!r} não deve permanecer na Seção 1.5 de SKILL.md.",
+                )
+
+        with self.subTest(check="readonly_shell_capability_and_audit_rules"):
+            self.assertRegex(
+                section_1_5_plain,
+                r"Regra\s+de\s+EnableWriteTools\s+para\s+test-runner-worker\s+e\s+diagnostic-shell-worker",
+                "Regra explícita de EnableWriteTools para test-runner-worker e diagnostic-shell-worker ausente na Seção 1.5.",
+            )
+            self.assertRegex(
+                section_1_5_plain,
+                r"readOnlyShellCapability\s*=\s*desacoplado:\s*EnableWriteTools:\s*false",
+                "Regra EnableWriteTools: false para readOnlyShellCapability=desacoplado ausente na Seção 1.5.",
+            )
+            self.assertRegex(
+                section_1_5_plain,
+                r"readOnlyShellCapability\s*=\s*acoplado-a-write-tools:\s*EnableWriteTools:\s*true[^.\n]{0,80}write_files:\s*\[\]",
+                "Regra EnableWriteTools: true sob write_files: [] para readOnlyShellCapability=acoplado-a-write-tools ausente na Seção 1.5.",
+            )
+            self.assertIn(
+                "git status --porcelain=v1",
+                section_1_5,
+                "Auditoria pré/pós-unidade via 'git status --porcelain=v1' ausente na Seção 1.5.",
+            )
+            for actionability in DEVIATION_ACTIONABILITY_VALUES:
+                self.assertIn(
+                    actionability,
+                    section_1_5,
+                    f"Valor de actionability {actionability!r} ausente na Seção 1.5 de SKILL.md.",
                 )
 
         with self.subTest(check="no_inline_and_controlled_degradation"):
@@ -1106,6 +1185,17 @@ class TestOrchestratorContracts(unittest.TestCase):
             capabilities = ledger_data.get("capabilities")
             self.assertIsInstance(capabilities, dict)
             assert isinstance(capabilities, dict)
+            self.assertIn("harnessToolProfile", capabilities)
+            self.assertTrue(
+                isinstance(capabilities["harnessToolProfile"], str)
+                and bool(capabilities["harnessToolProfile"].strip()),
+                "capabilities.harnessToolProfile no exemplo de ledger.json deve ser string não vazia.",
+            )
+            self.assertIn("readOnlyShellCapability", capabilities)
+            self.assertIn(
+                capabilities["readOnlyShellCapability"],
+                READ_ONLY_SHELL_CAPABILITY_VALUES,
+            )
             self.assertIn("subagentToolRegistry", capabilities)
             self.assertIn(
                 capabilities["subagentToolRegistry"],
@@ -1115,6 +1205,35 @@ class TestOrchestratorContracts(unittest.TestCase):
             self.assertIn(
                 capabilities["dynamicSubagentFallback"],
                 DYNAMIC_SUBAGENT_FALLBACK_VALUES,
+            )
+
+            deviations = ledger_data.get("orchestration_deviations")
+            self.assertIsInstance(deviations, list)
+            assert isinstance(deviations, list)
+            self.assertTrue(
+                deviations,
+                "orchestration_deviations[] no exemplo de ledger.json não pode ser vazio.",
+            )
+            deviation_types: Set[str] = set()
+            for deviation in deviations:
+                self.assertIsInstance(deviation, dict)
+                assert isinstance(deviation, dict)
+                dev_type = deviation.get("type")
+                self.assertIsInstance(dev_type, str)
+                assert isinstance(dev_type, str)
+                deviation_types.add(dev_type)
+                self.assertTrue(
+                    isinstance(deviation.get("unit_id"), str) and bool(deviation["unit_id"].strip()),
+                    f"Desvio {dev_type!r} em dag-scheduler.md deve declarar unit_id não vazio.",
+                )
+                self.assertIn(
+                    deviation.get("actionability"),
+                    DEVIATION_ACTIONABILITY_VALUES,
+                    f"Desvio {dev_type!r} em dag-scheduler.md deve declarar actionability válido.",
+                )
+            self.assertTrue(
+                {"tool-registry-fallback", "readonly-shell-elevation"}.issubset(deviation_types),
+                "Exemplo de ledger.json em dag-scheduler.md deve separar tool-registry-fallback e readonly-shell-elevation.",
             )
 
         # 3. Template estendido de checkpoint.md na Seção 6.2
@@ -1135,8 +1254,13 @@ class TestOrchestratorContracts(unittest.TestCase):
                 "Estado DAG",
                 "Spec Commit",
                 "Stage",
+                "harnessToolProfile",
+                "readOnlyShellCapability",
                 "subagentToolRegistry",
                 "dynamicSubagentFallback",
+                "readonly-shell-elevation",
+                "unit_id",
+                "actionability",
             ):
                 self.assertIn(
                     marker,
@@ -1232,6 +1356,17 @@ class TestOrchestratorContracts(unittest.TestCase):
             wave_caps = wave_continuous.get("capabilities")
             self.assertIsInstance(wave_caps, dict)
             assert isinstance(wave_caps, dict)
+            self.assertIn("harnessToolProfile", wave_caps)
+            self.assertTrue(
+                isinstance(wave_caps["harnessToolProfile"], str)
+                and bool(wave_caps["harnessToolProfile"].strip()),
+                f"capabilities.harnessToolProfile no bloco continuous-spec-dev de {_rel(WAVE_EXECUTION_PATH)} deve ser string não vazia.",
+            )
+            self.assertIn("readOnlyShellCapability", wave_caps)
+            self.assertIn(
+                wave_caps["readOnlyShellCapability"],
+                READ_ONLY_SHELL_CAPABILITY_VALUES,
+            )
             self.assertIn("subagentToolRegistry", wave_caps)
             self.assertIn(
                 wave_caps["subagentToolRegistry"],
@@ -1241,6 +1376,31 @@ class TestOrchestratorContracts(unittest.TestCase):
             self.assertIn(
                 wave_caps["dynamicSubagentFallback"],
                 DYNAMIC_SUBAGENT_FALLBACK_VALUES,
+            )
+
+            wave_deviations = wave_continuous.get("orchestration_deviations")
+            self.assertIsInstance(wave_deviations, list)
+            assert isinstance(wave_deviations, list)
+            wave_dev_types: Set[str] = set()
+            for deviation in wave_deviations:
+                self.assertIsInstance(deviation, dict)
+                assert isinstance(deviation, dict)
+                dev_type = deviation.get("type")
+                self.assertIsInstance(dev_type, str)
+                assert isinstance(dev_type, str)
+                wave_dev_types.add(dev_type)
+                self.assertTrue(
+                    isinstance(deviation.get("unit_id"), str) and bool(deviation["unit_id"].strip()),
+                    f"Desvio {dev_type!r} em {_rel(WAVE_EXECUTION_PATH)} deve declarar unit_id não vazio.",
+                )
+                self.assertIn(
+                    deviation.get("actionability"),
+                    DEVIATION_ACTIONABILITY_VALUES,
+                    f"Desvio {dev_type!r} em {_rel(WAVE_EXECUTION_PATH)} deve declarar actionability válido.",
+                )
+            self.assertTrue(
+                {"tool-registry-fallback", "readonly-shell-elevation"}.issubset(wave_dev_types),
+                f"Bloco continuous-spec-dev em {_rel(WAVE_EXECUTION_PATH)} deve separar tool-registry-fallback e readonly-shell-elevation.",
             )
 
         wave_section_2_2 = _extract_markdown_section(

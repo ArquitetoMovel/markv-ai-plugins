@@ -58,12 +58,22 @@ e `Dev` do pipeline contínuo.
   serializa operações Git (`git worktree add/remove`, `git merge`, `git commit`,
   `git branch`), atualiza `docs/prd_map_progress.json` sob lock POSIX e mantém `ledger.json`
   e `checkpoint.md`. Nunca executa unidades inline para contornar slots ocupados.
-- **Fallback determinístico via `define_subagent`:** se o host rejeitar o conjunto de
-  ferramentas de um agente pré-declarado (`unknown component: tool "<Nome>" not found in
-  registry`), aplica-se integralmente o Protocolo Oficial de Fallback via `define_subagent`
-  descrito em [parallel-execution.md](../../feature-builder/references/parallel-execution.md),
-  registrando `tool-registry-fallback` em `ledger.json` sem degradar para inline nem perder
-  paralelismo.
+- **Fallback determinístico via `define_subagent` e adaptação por harness:** ao detectar
+  **Modo A** (rejeição explícita no registro: `unknown component: tool "<Nome>" not found
+  in registry`, `subagentToolRegistry = incompatível-claude-tools`) ou **Modo B** (ausência
+  silenciosa de ferramentas requeridas pelo papel: `subagentToolRegistry =
+  silent-tool-starvation`, ex.: agente pré-declarado sem `tools:` instanciado apenas com
+  `read_file`), aplica-se integralmente o protocolo de
+  [parallel-execution.md](../../feature-builder/references/parallel-execution.md) usando os
+  workers dinâmicos sem colisão (`spec-builder-worker`, `<stack>-specialist-worker`,
+  `test-author-worker`, `prd-reviewer-worker`, `diagnostic-readonly-worker`,
+  `test-runner-worker`, `diagnostic-shell-worker`) conforme `harnessToolProfile` e
+  `readOnlyShellCapability` (`desacoplado` | `acoplado-a-write-tools` | `indisponível`),
+  registrando `tool-registry-fallback` e, quando `acoplado-a-write-tools` exigir
+  `EnableWriteTools: true` em unidade shell `write_files: []` sob auditoria pré/pós-unidade
+  do working tree, `readonly-shell-elevation` (`unit_id`, `actionability:
+  "harness-limitation"`) em `ledger.json` — sem degradar para inline nem perder paralelismo
+  quando `define_subagent` estiver disponível.
 
 ---
 
@@ -255,6 +265,16 @@ estado do roadmap.
 - Ocorre quando `Fx` esgota o limite de retries (padrão `3`) em qualquer fase de `dev`,
   encontra conflito/falha irrecuperável em `integrating`, ou mantém regressão /
   `missing-from-spec` não resolvida no Passo 8 (`verifying`).
+- **Violação detectada pela auditoria pré/pós-unidade do working tree (`readOnlyShellCapability = acoplado-a-write-tools`):**
+  quando uma unidade `write_files: []` (`test-runner-worker` ou `diagnostic-shell-worker`)
+  cria, modifica ou remove qualquer arquivo no working tree (comparação pré/pós de
+  `git status --porcelain=v1` + checksum/stat, excluindo `<git-common-dir>/sdd-runs/<run-id>/artifacts/`),
+  o orquestrador **invalida imediatamente a unidade como `failed`** (mesmo que o worker
+  tenha reportado sucesso), registra os caminhos violadores e o desvio
+  `readonly-shell-elevation` (`unit_id`, `actionability: "harness-limitation"`) no
+  `ledger.json`, **bloqueia a aprovação da fase** (isolada ao ramo da feature `Fx` no DAG,
+  sem impactar ramos independentes) e exige reconciliação segura preservando diffs
+  preexistentes — **nunca** executando `git reset --hard` cego.
 - **Efeito no roadmap (`docs/prd_map_progress.json`):** mantém `status: "in-progress"` com
   o motivo técnico objetivo gravado em `note`. **Nunca** promove a feature para `done`.
 - **Efeito no workspace e DAG:** preserva o worktree com eventuais alterações não
@@ -310,6 +330,16 @@ modo tradicional do `feature-builder`, três campos aditivos são introduzidos:
 | Raiz | `feature_states` | Objeto `{ "<Fxx>": { "state", "depends_on", "spec_commit", "worktree", "blocked_reason" } }` | Fotografia viva dos 8 estados do DAG por feature. Opcional em ledgers `"wave-dev-only"`; obrigatório em `"continuous-spec-dev"`. |
 | `units[]` | `stage` | `"spec"` \| `"dev"` | Distingue unidades da etapa de especificação (`spec-worker`) das unidades de implementação/testes/integração. Se ausente em ledger legado, assume-se `"dev"`. |
 
+Em `capabilities`, o `ledger.json` registra obrigatoriamente `harnessToolProfile`,
+`readOnlyShellCapability` (`"desacoplado"` | `"acoplado-a-write-tools"` | `"indisponível"`)
+e `subagentToolRegistry` (`"nativo-compatível"` | `"incompatível-claude-tools"` |
+`"silent-tool-starvation"` | `"não-aplicável"`). Em `orchestration_deviations[]`, cada
+registro inclui `unit_id` e `actionability` (`"user-action"` | `"harness-limitation"`),
+separando formalmente `"readonly-shell-elevation"` de `"tool-registry-fallback"` e usando o
+comando executável completo
+`python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`
+em `requeue_opportunity` quando aplicável ao bundle Antigravity.
+
 Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-spec-dev"`:
 
 ```json
@@ -321,12 +351,14 @@ Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-sp
   "started_at": "2026-12-18T01:30:00Z",
   "updated_at": "2026-12-18T01:52:00Z",
   "capabilities": {
-    "harness": "Antigravity CLI",
+    "harness": "Antigravity Agy CLI",
+    "harnessToolProfile": "antigravity-agy-cli",
+    "readOnlyShellCapability": "acoplado-a-write-tools",
     "workerSlotCap": 3,
     "cleanContextParam": "fork_turns=none",
     "contextTelemetry": "exposto",
     "sessionRollover": "handoff manual",
-    "subagentToolRegistry": "incompatível-claude-tools",
+    "subagentToolRegistry": "silent-tool-starvation",
     "dynamicSubagentFallback": "disponível (define_subagent)"
   },
   "feature_states": {
@@ -429,8 +461,17 @@ Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-sp
       "timestamp": "2026-12-18T01:35:05Z",
       "type": "tool-registry-fallback",
       "unit_id": "F02-SPEC-U1",
+      "actionability": "user-action",
       "reason": "unknown component: tool \"Read\" not found in registry",
-      "requeue_opportunity": "atualizar bundle Antigravity via scripts/antigravity_packaging.py --export-bundle"
+      "requeue_opportunity": "python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force"
+    },
+    {
+      "timestamp": "2026-12-18T01:48:10Z",
+      "type": "readonly-shell-elevation",
+      "unit_id": "F02-P1-U3",
+      "actionability": "harness-limitation",
+      "reason": "readOnlyShellCapability=acoplado-a-write-tools exigiu EnableWriteTools=true em test-runner-worker (write_files=[]); auditoria pré/pós-unidade do working tree aprovada sem mutações",
+      "requeue_opportunity": "migrar test-runner-worker para EnableWriteTools=false quando o harness expuser readOnlyShellCapability=desacoplado"
     }
   ]
 }
@@ -449,7 +490,7 @@ de registrar `Stage` no quadro de unidades):
 - **Modo do pipeline:** continuous-spec-dev
 - **Branch de integração:** <branch> | **HEAD SHA:** <sha>
 - **Folga de contexto:** <XX% livre ou heurística: N unidades>
-- **Harness / Capacidades:** <harness, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover, subagentToolRegistry, dynamicSubagentFallback>
+- **Harness / Capacidades:** <harness, harnessToolProfile, readOnlyShellCapability, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover, subagentToolRegistry, dynamicSubagentFallback>
 - **Política de modelos:** spec=<origem/solicitado/resolvido>, programação=<origem/solicitado/resolvido>, testes=<origem/solicitado/resolvido>
 
 ## Features e Worktrees
@@ -467,7 +508,7 @@ de registrar `Stage` no quadro de unidades):
 - <decisão curta>
 
 ## Desvios de Orquestração Registrados
-- <timestamp> | <tipo> | <motivo> | <próxima oportunidade de reenfileiramento>
+- <timestamp> | <unit_id> | <tipo: tool-registry-fallback|readonly-shell-elevation|...> | <actionability: user-action|harness-limitation> | <motivo> | <requeue_opportunity>
 
 ## Trabalho Pendente (Ordem Exata de Retomada)
 1. <próximo passo concreto>

@@ -46,10 +46,12 @@ Toda unidade deve receber um **Pacote Autocontido de Unidade (Self-Contained Uni
   execução (`cwd`), **timeout explícito** para comandos de build/teste/UI, caminho de
   saída para logs/artefatos (ex.: `<git-common-dir>/sdd-runs/<run-id>/artifacts/`) e
   recursos exclusivos concedidos (build, banco, porta, simulador, fixtures).
-- Critério de término, harness, origem do modelo (`default`, `preference` ou `explicit`),
-  solicitado (override/preferência ou `inherit` padrão), ID resolvido para despacho,
-  fallbacks já autorizados e orçamento de tentativas restante. Programação/integração recebem
-  `implementation-model`; autoria/execução de testes e diagnóstico recebem `test-model`.
+- Critério de término, harness (incluindo `harnessToolProfile` e `readOnlyShellCapability`
+  quando informado: `desacoplado`, `acoplado-a-write-tools` ou `indisponível`), origem do modelo
+  (`default`, `preference` ou `explicit`), solicitado (override/preferência ou `inherit` padrão),
+  ID resolvido para despacho, fallbacks já autorizados e orçamento de tentativas restante.
+  Programação/integração recebem `implementation-model`; autoria/execução de testes e diagnóstico
+  recebem `test-model`.
 - **Campos adicionais para projetos Apple/Xcode (`*.xcodeproj` / `*.xcworkspace`):**
   - `derived_data_path` (**obrigatório** em projetos Xcode): caminho explícito e compartilhado passado em `-derivedDataPath` tanto para `xcodebuild build` / `xcodebuild build-for-testing` quanto para `xcodebuild test-without-building` (padrão canônico quando o projeto não impõe outro: `<git-common-dir>/sdd-runs/<run-id>/artifacts/DerivedData`, ou `<git-common-dir>/sdd-runs/<run-id>/artifacts/DerivedData-<feature-id>` em Wave Mode).
   - `ui_test_env_status` (**opcional**: `ready` | `soft-fail:local-auth-shield`): resultado da pré-checagem de sessão gráfica macOS no Passo 4.2, evitando disparo cego de `XCUITest` sob tela bloqueada ou prompt de autenticação ativo.
@@ -59,18 +61,60 @@ que falta. Não invente uma interface nem amplie o escopo por conta própria.
 
 ## Papéis
 
-| Papel | Responsabilidade | Limite |
-| --- | --- | --- |
-| `implementation` | Implementar o código de produção da unidade conforme o contrato. | Não criar ou modificar testes atribuídos a outro worker; não editar arquivos fora de `write_files`. |
-| `integration` | Ajustar contratos, registros, manifestos, `.xcodeproj`, wiring de UI/DI/rotas, migrações ou fixtures compartilhadas. | Só executar na janela exclusiva concedida pelo orquestrador. |
-| `test-authoring` | Criar testes rastreáveis aos casos/ACs, inclusive fronteiras e erros previstos. | Editar somente os arquivos de teste autorizados; não corrigir produção. |
-| `test-execution` | Executar builds/suítes de teste no estado integrado, gravar logs/bundles em disco e fazer parse do resumo. | `write_files: []` — não editar fontes, testes ou snapshots; retornar payload estritamente limitado vinculado ao `tested_commit`. |
-| `diagnostic` | Subpapel somente leitura para pré-checagem de ambiente/toolchain, builds exploratórios, comparações externas e análise de logs/`.xcresult`. | `write_files: []` — não editar arquivos do repositório; gravar saídas verbosas em disco e retornar diagnóstico compacto. |
+| Papel | Worker dinâmico (`define_subagent`) | Responsabilidade | Limite |
+| --- | --- | --- | --- |
+| `implementation` | `<stack>-specialist-worker` (`EnableWriteTools: true`) | Implementar o código de produção da unidade conforme o contrato. | Não criar ou modificar testes atribuídos a outro worker; não editar arquivos fora de `write_files`. |
+| `integration` | `<stack>-specialist-worker` (`EnableWriteTools: true`) | Ajustar contratos, registros, manifestos, `.xcodeproj`, wiring de UI/DI/rotas, migrações ou fixtures compartilhadas. | Só executar na janela exclusiva concedida pelo orquestrador; escrita estritamente restrita a `write_files`. |
+| `test-authoring` | `test-author-worker` (`EnableWriteTools: true`) | Criar testes rastreáveis aos casos/ACs, inclusive fronteiras e erros previstos. | Exclusivo para autoria (`status: pending`) — nunca colide com `test-runner-worker`; editar somente os arquivos de teste autorizados e não corrigir produção. |
+| `test-execution` | `test-runner-worker` (`EnableWriteTools: false` se `desacoplado`; `true` sob auditoria se `acoplado-a-write-tools`) | Executar builds/suítes de teste no estado integrado, gravar logs/bundles em disco e fazer parse do resumo. | `write_files: []` — exclusivo para execução; não editar fontes, testes ou snapshots; retornar payload estritamente limitado vinculado ao `tested_commit`. |
+| `diagnostic` (leitura pura) | `diagnostic-readonly-worker` (`EnableWriteTools: false`, sem comandos shell) | Subpapel estritamente de leitura pura para inspeção de arquivos, logs, diffs e bundles `.xcresult`/relatórios já gravados em disco. | `write_files: []` — sem escrita e sem execução de comandos shell; retornar diagnóstico compacto (`arquivo:linha`). |
+| `diagnostic` (shell / CLI, ex.: Passo 4.2) | `diagnostic-shell-worker` (`EnableWriteTools: false` se `desacoplado`; `true` sob auditoria se `acoplado-a-write-tools`) | Subpapel de diagnóstico com execução de comandos CLI para pré-checagem de ambiente/toolchain (ex.: Passo 4.2), builds exploratórios, comparações externas e parse CLI de logs/`.xcresult`. | `write_files: []` — não editar arquivos do repositório; gravar saídas verbosas apenas na Camada 1 (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`) e retornar diagnóstico compacto. |
 
 Autoria não comprova aprovação: um teste escrito fica `pending` até a execução real
 contra a implementação concluída. Não execute testes enquanto algum worker altera os
 arquivos lidos pelo comando. Comandos de build/teste podem gerar caches, relatórios e
 objetos no banco; respeite os recursos reservados mesmo sem editar código.
+
+## Verificação de ferramentas e contrato de imutabilidade
+
+### Detecção e reporte imediato de `silent-tool-starvation` (Modo B)
+
+Em runtime, um agente pré-declarado pode falhar por dois modos distintos de incompatibilidade de ferramentas:
+
+- **Modo A — Rejeição explícita no registro (`incompatível-claude-tools`):** o host rejeita a instanciação do agente pré-declarado (por exemplo, `unknown component: tool "<Nome>" not found in registry`). Nesse caso, o orquestrador aborta a tentativa incompleta e aciona imediatamente `define_subagent` ou override por harness com o worker específico do papel, **proibindo degradar para execução inline** quando a primitiva dinâmica (`dynamicSubagentFallback`) estiver disponível.
+- **Modo B — Ausência silenciosa de ferramentas requeridas pelo papel (`silent-tool-starvation`):** o agente pré-declarado (ex.: perfil sem campo `tools:` em `antigravity-agents/sdd-*.md`) é instanciado sem erro de registro, porém **sem as ferramentas mínimas exigidas pelo papel** (por exemplo, apenas `read_file` disponível, sem ferramentas de escrita/edição em `implementation`/`integration`/`test-authoring` ou sem execução shell em `test-execution`/`diagnostic` CLI).
+
+**Protocolo obrigatório do worker ao detectar Modo B (`silent-tool-starvation`):**
+
+1. Antes de executar qualquer etapa da unidade, confirme que a instância recebeu as ferramentas mínimas exigidas pelo seu papel (escrita/edição para `implementation`, `integration` e `test-authoring`; execução shell para `test-execution` e `diagnostic` CLI / `diagnostic-shell-worker`; leitura de arquivos para `diagnostic` leitura pura / `diagnostic-readonly-worker`).
+2. Se qualquer ferramenta mínima do papel estiver ausente, **pare e aborte imediatamente a tentativa incompleta** — **não improvise**, não tente contornar a limitação (por exemplo, emitindo código em texto no lugar de editar arquivos) nem altere o escopo da unidade.
+3. Retorne imediatamente `Status: blocked` no formato obrigatório, listando no campo `Falhas e bloqueios (≤30 linhas)`:
+   - o diagnóstico explícito `silent-tool-starvation` (Modo B);
+   - as **ferramentas disponíveis** na instância atual (ex.: apenas `read_file`);
+   - as **ferramentas ausentes** exigidas pelo papel (ex.: `write_file`, `edit_file` ou `run_command`).
+4. Esse retorno imediato permite que o orquestrador acione `define_subagent` ou override por harness com o worker dinâmico completo correspondente ao papel (`<stack>-specialist-worker`, `test-author-worker`, `test-runner-worker`, `diagnostic-readonly-worker` ou `diagnostic-shell-worker`), **sem degradar para execução inline** enquanto a primitiva dinâmica estiver disponível.
+
+### Contrato de imutabilidade `write_files: []` e auditoria pré/pós-unidade
+
+Toda unidade despachada com `write_files: []` (`test-runner-worker`, `diagnostic-readonly-worker` e `diagnostic-shell-worker`) é **estritamente imutável** em relação ao working tree do repositório/worktree:
+
+- **Leitura pura (`diagnostic-readonly-worker`):** executa com `EnableWriteTools: false` e **sem comandos shell**, limitado à leitura de arquivos, logs e bundles já presentes em disco.
+- **Execução shell imutável (`test-runner-worker` e `diagnostic-shell-worker`):**
+  - Quando `readOnlyShellCapability = desacoplado`, executa com `EnableWriteTools: false`.
+  - Quando `readOnlyShellCapability = acoplado-a-write-tools`, o host exige `EnableWriteTools: true` exclusivamente para liberar o comando shell (`run_command`). Essa elevação **NÃO** autoriza criar, modificar ou remover nenhum arquivo no working tree; o worker só pode gravar logs, relatórios e bundles no diretório externo de artefatos da Camada 1 (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`).
+  - Quando `readOnlyShellCapability = indisponível`, a execução shell em subagente não está disponível (em single-project o orquestrador aplica degradação controlada com registro em Desvios de Orquestração; em `mode=solution` retorna `blocked` com handoff estruturado, nunca inline).
+
+**Auditoria pré/pós-unidade do working tree (obrigatória em 100% das unidades `write_files: []` sob `readOnlyShellCapability = acoplado-a-write-tools`):**
+
+1. **Snapshot pré-unidade (imediatamente antes do despacho):** o orquestrador captura no `worktree_path`/`project_root` a saída de `git status --porcelain=v1` (incluindo arquivos untracked) e checksum SHA-256 / `stat` (`mtime` + `size` + SHA-256) dos arquivos do working tree, **excluindo a Camada 1** (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`), que fica fora do working tree e é o único destino autorizado para gravação de artefatos pelo runner.
+2. **Execução sob `write_files: []`:** o worker (`test-runner-worker` ou `diagnostic-shell-worker`) executa estritamente os comandos autorizados sem alterar nenhum arquivo do working tree.
+3. **Snapshot pós-unidade e comparação (imediatamente após o retorno):** o orquestrador recaptura `git status --porcelain=v1` e os mesmos checksums/stats e compara contra o snapshot pré-unidade.
+4. **Regra determinística de aprovação ou invalidação:**
+   - **Zero divergências no working tree:** o orquestrador registra o desvio `readonly-shell-elevation` (`unit_id`, `actionability: harness-limitation`) no `ledger.json` e aceita o retorno do worker normalmente.
+   - **Qualquer arquivo criado, modificado ou removido no working tree:**
+     - **invalida imediatamente a unidade como `failed`** (mesmo que o worker tenha reportado `Status: completed` ou testes aprovados);
+     - registra a lista exata dos caminhos violadores e o desvio `readonly-shell-elevation` (`unit_id`, `actionability: harness-limitation`) no `ledger.json`;
+     - **bloqueia a aprovação da fase** (e a transição para `done`) até reconciliação segura do working tree — **sem `git reset --hard` cego**, preservando diffs preexistentes — e reexecução íntegra da unidade.
 
 ## Regra Estrita de Janela Limpa e Ciclo de Vida
 
