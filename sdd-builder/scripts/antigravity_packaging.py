@@ -7,15 +7,29 @@ Compatível com Python 3.9+ utilizando exclusivamente a biblioteca padrão (stdl
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
+import secrets
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 PLUGIN_NAME = "sdd-builder-plugin"
 EXPECTED_AGENT_COUNT = 13
+EXPECTED_SKILL_COUNT = 7
+DEFAULT_ANTIGRAVITY_DEST = (
+    Path.home() / ".gemini" / "config" / "plugins" / "sdd-builder-plugin"
+)
+IGNORED_BUNDLE_NAMES: frozenset[str] = frozenset({"__pycache__", ".DS_Store"})
+IGNORED_BUNDLE_SUFFIXES: Tuple[str, ...] = (".pyc",)
+BUNDLE_TOP_LEVEL_ENTRIES: frozenset[str] = frozenset(
+    {"plugin.json", "agents", "skills", "README.md"}
+)
+_DEFAULT_DEST_SENTINEL = object()
 
 COORDINATOR_SLUGS: frozenset[str] = frozenset(
     {
@@ -633,12 +647,409 @@ def _validate_antigravity_agent_file(
     return errors, forbidden_count
 
 
+def _is_ignored_bundle_entry(name: str) -> bool:
+    """Retorna True se o arquivo ou diretório deve ser ignorado no bundle."""
+    return name in IGNORED_BUNDLE_NAMES or any(
+        name.endswith(suffix) for suffix in IGNORED_BUNDLE_SUFFIXES
+    )
+
+
+def _sha256_file(path: Path) -> str:
+    """Calcula o hash SHA-256 hexadecimal de um arquivo de forma determinística."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _collect_tree_files(root_dir: Path) -> Dict[str, Path]:
+    """Coleta arquivos regulares sob root_dir ignorando artefatos transitórios."""
+    collected: Dict[str, Path] = {}
+    if not root_dir.is_dir():
+        return collected
+    for dirpath, dirnames, filenames in os.walk(root_dir):
+        dirnames[:] = sorted(
+            dirname for dirname in dirnames if not _is_ignored_bundle_entry(dirname)
+        )
+        base = Path(dirpath)
+        for filename in sorted(filenames):
+            if _is_ignored_bundle_entry(filename):
+                continue
+            full_path = base / filename
+            rel_posix = full_path.relative_to(root_dir).as_posix()
+            collected[rel_posix] = full_path
+    return collected
+
+
+def _list_skill_dirs(skills_dir: Path) -> List[str]:
+    """Lista os nomes de skills válidas (subdiretórios contendo SKILL.md)."""
+    if not skills_dir.is_dir():
+        return []
+    return sorted(
+        entry.name
+        for entry in skills_dir.iterdir()
+        if entry.is_dir()
+        and not _is_ignored_bundle_entry(entry.name)
+        and (entry / "SKILL.md").is_file()
+    )
+
+
+def _remove_path(path: Path) -> None:
+    """Remove arquivo, symlink ou diretório com segurança sem seguir symlinks."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def _audit_bundle_directory(
+    plugin_root: Path,
+    bundle_dir: Path,
+) -> Dict[str, Any]:
+    """Audita integridade, 0 tools proibidas e paridade SHA-256 de um bundle contra a fonte."""
+    plugin_root = Path(plugin_root)
+    bundle_dir = Path(bundle_dir)
+
+    if not plugin_root.is_dir():
+        raise PackagingError(
+            "AGY002",
+            f"Diretório raiz do plugin inexistente: {plugin_root}",
+            file=str(plugin_root),
+            exit_code=2,
+        )
+
+    manifest_src = plugin_root / ".antigravity-plugin" / "plugin.json"
+    agents_src = plugin_root / "antigravity-agents"
+    skills_src = plugin_root / "skills"
+    readme_src = plugin_root / "README.md"
+
+    for required_path, label in (
+        (manifest_src, ".antigravity-plugin/plugin.json"),
+        (agents_src, "antigravity-agents/"),
+        (skills_src, "skills/"),
+        (readme_src, "README.md"),
+    ):
+        if not required_path.exists():
+            raise PackagingError(
+                "AGY002",
+                f"Artefato de origem obrigatório ausente para auditoria: {label}",
+                file=label,
+                exit_code=2,
+            )
+
+    try:
+        source_manifest = json.loads(manifest_src.read_text(encoding="utf-8"))
+        if not isinstance(source_manifest, dict):
+            raise ValueError("Raiz do JSON deve ser um objeto.")
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise PackagingError(
+            "PKG001",
+            f"Manifesto .antigravity-plugin/plugin.json inválido: {exc}",
+            file=".antigravity-plugin/plugin.json",
+            exit_code=1,
+        ) from exc
+
+    plugin_name = str(source_manifest.get("name", PLUGIN_NAME))
+    plugin_version = str(source_manifest.get("version", ""))
+
+    errors: List[Dict[str, str]] = []
+    manifest_match = True
+    readme_match = True
+    mismatched_files = 0
+    forbidden_tools_found = 0
+    agent_count = 0
+    skill_count = 0
+
+    # 1. Valida plugin.json (existência, JSON válido e paridade SHA-256/versão)
+    installed_manifest = bundle_dir / "plugin.json"
+    if not installed_manifest.is_file():
+        manifest_match = False
+        mismatched_files += 1
+        errors.append(
+            {
+                "code": "AGY003",
+                "file": "plugin.json",
+                "message": "Arquivo obrigatório 'plugin.json' ausente no bundle.",
+            }
+        )
+    else:
+        try:
+            installed_manifest_data = json.loads(
+                installed_manifest.read_text(encoding="utf-8")
+            )
+            if not isinstance(installed_manifest_data, dict):
+                raise ValueError("Raiz do JSON deve ser um objeto.")
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            manifest_match = False
+            mismatched_files += 1
+            errors.append(
+                {
+                    "code": "PKG001",
+                    "file": "plugin.json",
+                    "message": f"Manifesto plugin.json inválido sintaticamente: {exc}",
+                }
+            )
+        else:
+            if (
+                installed_manifest_data.get("version") != source_manifest.get("version")
+                or _sha256_file(installed_manifest) != _sha256_file(manifest_src)
+            ):
+                manifest_match = False
+                mismatched_files += 1
+                errors.append(
+                    {
+                        "code": "AGY003",
+                        "file": "plugin.json",
+                        "message": (
+                            "Hash ou versão de plugin.json instalado diverge de "
+                            ".antigravity-plugin/plugin.json da fonte."
+                        ),
+                    }
+                )
+
+    # 2. Valida agents/ (13 agentes, 0 tools proibidas AGY001, paridade SHA-256 e sem extras)
+    source_agents: Dict[str, Path] = {
+        path.name: path for path in sorted(agents_src.glob("sdd-*.md"))
+    }
+    installed_agents_dir = bundle_dir / "agents"
+    if not installed_agents_dir.is_dir():
+        mismatched_files += max(1, len(source_agents))
+        errors.append(
+            {
+                "code": "AGY003",
+                "file": "agents/",
+                "message": "Diretório obrigatório 'agents/' ausente no bundle.",
+            }
+        )
+    else:
+        installed_sdd_agents: Dict[str, Path] = {
+            path.name: path for path in sorted(installed_agents_dir.glob("sdd-*.md"))
+        }
+        installed_all_agent_files = _collect_tree_files(installed_agents_dir)
+        agent_count = len(installed_sdd_agents)
+
+        if agent_count != EXPECTED_AGENT_COUNT:
+            errors.append(
+                {
+                    "code": "AGY003",
+                    "file": "agents/",
+                    "message": (
+                        f"Esperados {EXPECTED_AGENT_COUNT} agentes em agents/, "
+                        f"encontrados {agent_count}."
+                    ),
+                }
+            )
+
+        for name in sorted(installed_sdd_agents.keys()):
+            agent_errors, found_count = _validate_antigravity_agent_file(
+                installed_sdd_agents[name], f"agents/{name}"
+            )
+            forbidden_tools_found += found_count
+            errors.extend(agent_errors)
+
+        for missing_name in sorted(
+            set(source_agents.keys()) - set(installed_all_agent_files.keys())
+        ):
+            mismatched_files += 1
+            errors.append(
+                {
+                    "code": "AGY003",
+                    "file": f"agents/{missing_name}",
+                    "message": (
+                        f"Agente obrigatório 'agents/{missing_name}' ausente no bundle."
+                    ),
+                }
+            )
+
+        for extra_rel in sorted(
+            set(installed_all_agent_files.keys()) - set(source_agents.keys())
+        ):
+            mismatched_files += 1
+            errors.append(
+                {
+                    "code": "AGY003",
+                    "file": f"agents/{extra_rel}",
+                    "message": (
+                        f"Arquivo extra não sincronizado encontrado em 'agents/{extra_rel}'."
+                    ),
+                }
+            )
+
+        for common_name in sorted(
+            set(source_agents.keys()) & set(installed_all_agent_files.keys())
+        ):
+            if _sha256_file(installed_all_agent_files[common_name]) != _sha256_file(
+                source_agents[common_name]
+            ):
+                mismatched_files += 1
+                errors.append(
+                    {
+                        "code": "AGY003",
+                        "file": f"agents/{common_name}",
+                        "message": (
+                            f"Hash SHA-256 de 'agents/{common_name}' diverge de "
+                            f"'antigravity-agents/{common_name}'."
+                        ),
+                    }
+                )
+
+    # 3. Valida skills/ (7 skills compartilhadas, paridade SHA-256 recursiva e sem extras)
+    source_skill_files = _collect_tree_files(skills_src)
+    installed_skills_dir = bundle_dir / "skills"
+    if not installed_skills_dir.is_dir():
+        mismatched_files += max(1, len(source_skill_files))
+        errors.append(
+            {
+                "code": "AGY003",
+                "file": "skills/",
+                "message": "Diretório obrigatório 'skills/' ausente no bundle.",
+            }
+        )
+    else:
+        installed_skill_dirs = _list_skill_dirs(installed_skills_dir)
+        skill_count = len(installed_skill_dirs)
+        if skill_count != EXPECTED_SKILL_COUNT:
+            errors.append(
+                {
+                    "code": "AGY003",
+                    "file": "skills/",
+                    "message": (
+                        f"Esperadas {EXPECTED_SKILL_COUNT} skills compartilhadas em skills/, "
+                        f"encontradas {skill_count}."
+                    ),
+                }
+            )
+
+        installed_skill_files = _collect_tree_files(installed_skills_dir)
+        for missing_rel in sorted(
+            set(source_skill_files.keys()) - set(installed_skill_files.keys())
+        ):
+            mismatched_files += 1
+            errors.append(
+                {
+                    "code": "AGY003",
+                    "file": f"skills/{missing_rel}",
+                    "message": (
+                        f"Arquivo obrigatório 'skills/{missing_rel}' ausente no bundle."
+                    ),
+                }
+            )
+
+        for extra_rel in sorted(
+            set(installed_skill_files.keys()) - set(source_skill_files.keys())
+        ):
+            mismatched_files += 1
+            errors.append(
+                {
+                    "code": "AGY003",
+                    "file": f"skills/{extra_rel}",
+                    "message": (
+                        f"Arquivo extra não sincronizado encontrado em 'skills/{extra_rel}'."
+                    ),
+                }
+            )
+
+        for common_rel in sorted(
+            set(source_skill_files.keys()) & set(installed_skill_files.keys())
+        ):
+            if _sha256_file(installed_skill_files[common_rel]) != _sha256_file(
+                source_skill_files[common_rel]
+            ):
+                mismatched_files += 1
+                errors.append(
+                    {
+                        "code": "AGY003",
+                        "file": f"skills/{common_rel}",
+                        "message": (
+                            f"Hash SHA-256 de 'skills/{common_rel}' diverge da fonte."
+                        ),
+                    }
+                )
+
+    # 4. Valida README.md
+    installed_readme = bundle_dir / "README.md"
+    if not installed_readme.is_file():
+        readme_match = False
+        mismatched_files += 1
+        errors.append(
+            {
+                "code": "AGY003",
+                "file": "README.md",
+                "message": "Arquivo obrigatório 'README.md' ausente no bundle.",
+            }
+        )
+    elif _sha256_file(installed_readme) != _sha256_file(readme_src):
+        readme_match = False
+        mismatched_files += 1
+        errors.append(
+            {
+                "code": "AGY003",
+                "file": "README.md",
+                "message": "Hash SHA-256 de 'README.md' diverge da fonte.",
+            }
+        )
+
+    # 5. Detecta entradas extras inesperadas na raiz do bundle
+    for entry in sorted(bundle_dir.iterdir(), key=lambda p: p.name):
+        if _is_ignored_bundle_entry(entry.name):
+            continue
+        if entry.name not in BUNDLE_TOP_LEVEL_ENTRIES:
+            mismatched_files += 1
+            errors.append(
+                {
+                    "code": "AGY003",
+                    "file": entry.name,
+                    "message": (
+                        f"Entrada extra não sincronizada encontrada na raiz do bundle: "
+                        f"'{entry.name}'."
+                    ),
+                }
+            )
+
+    return {
+        "status": "ok" if not errors else "error",
+        "plugin": plugin_name,
+        "version": plugin_version,
+        "checked": {
+            "manifest_match": manifest_match,
+            "agent_count": agent_count,
+            "skill_count": skill_count,
+            "readme_match": readme_match,
+            "forbidden_antigravity_tools_found": forbidden_tools_found,
+            "mismatched_files": mismatched_files,
+        },
+        "errors": errors,
+    }
+
+
+def _validate_staged_bundle(
+    plugin_root: Path,
+    staged_dir: Path,
+) -> Dict[str, Any]:
+    """Executa pós-validação completa do bundle no staging antes da troca atômica."""
+    audit = _audit_bundle_directory(plugin_root, staged_dir)
+    if audit["errors"]:
+        agy001_errors = [err for err in audit["errors"] if err["code"] == "AGY001"]
+        first_error = agy001_errors[0] if agy001_errors else audit["errors"][0]
+        raise PackagingError(
+            first_error["code"],
+            first_error["message"],
+            file=first_error["file"],
+            exit_code=1,
+        )
+    return audit["checked"]
+
+
 def export_bundle(
     plugin_root: Path,
     dest_dir: Path,
     force: bool = False,
 ) -> Dict[str, Any]:
-    """Exporta um bundle pronto para instalação Antigravity no diretório de destino."""
+    """Exporta atomicamente um bundle Antigravity no diretório de destino via staging irmão."""
     plugin_root = Path(plugin_root)
     dest_dir = Path(dest_dir)
 
@@ -691,7 +1102,7 @@ def export_bundle(
                 exit_code=2,
             )
 
-    # Valida manifesto Antigravity antes de escrever no destino
+    # Valida manifesto Antigravity antes de criar staging
     try:
         manifest_data = json.loads(manifest_src.read_text(encoding="utf-8"))
         if not isinstance(manifest_data, dict):
@@ -722,7 +1133,7 @@ def export_bundle(
             exit_code=1,
         )
 
-    # Valida os 13 perfis em antigravity-agents/ antes de escrever no destino
+    # Valida os 13 perfis em antigravity-agents/ antes de criar staging
     agent_files = sorted(agents_src.glob("sdd-*.md"))
     if len(agent_files) != EXPECTED_AGENT_COUNT:
         raise PackagingError(
@@ -748,42 +1159,94 @@ def export_bundle(
                 exit_code=1,
             )
 
-    # Substitui destino de forma limpa se --force
-    if dest_dir.exists() or dest_dir.is_symlink():
-        if dest_dir.is_dir() and not dest_dir.is_symlink():
-            shutil.rmtree(dest_dir)
-        else:
-            dest_dir.unlink()
+    # Monta o bundle em staging temporário irmão no mesmo filesystem
+    parent_dir = dest_dir.parent
+    try:
+        parent_dir.mkdir(parents=True, exist_ok=True)
+        staging_prefix = f".{dest_dir.name}.staging-{os.getpid()}-{secrets.token_hex(6)}-"
+        staging_dir = Path(tempfile.mkdtemp(prefix=staging_prefix, dir=str(parent_dir)))
+        os.chmod(staging_dir, 0o755)
+    except OSError as exc:
+        raise PackagingError(
+            "AGY002",
+            f"Não foi possível preparar diretório temporário de staging em '{parent_dir}': {exc}",
+            file=str(parent_dir),
+            exit_code=2,
+        ) from exc
 
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(manifest_src, dest_dir / "plugin.json")
+    promoted = False
+    backup_dir: Optional[Path] = None
+    validation_summary: Optional[Dict[str, Any]] = None
+    try:
+        shutil.copy2(manifest_src, staging_dir / "plugin.json")
 
-    bundle_agents_dir = dest_dir / "agents"
-    bundle_agents_dir.mkdir(parents=True, exist_ok=True)
-    for agent_path in agent_files:
-        shutil.copy2(agent_path, bundle_agents_dir / agent_path.name)
+        bundle_agents_dir = staging_dir / "agents"
+        bundle_agents_dir.mkdir(parents=True, exist_ok=True)
+        for agent_path in agent_files:
+            shutil.copy2(agent_path, bundle_agents_dir / agent_path.name)
 
-    shutil.copytree(
-        skills_src,
-        dest_dir / "skills",
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
-    )
-    shutil.copy2(readme_src, dest_dir / "README.md")
-
-    # Pós-validação no bundle exportado (zero ferramentas Claude Code proibidas)
-    exported_agents = sorted(bundle_agents_dir.glob("sdd-*.md"))
-    for exported_path in exported_agents:
-        post_errors, _ = _validate_antigravity_agent_file(
-            exported_path, f"agents/{exported_path.name}"
+        shutil.copytree(
+            skills_src,
+            staging_dir / "skills",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
         )
-        if post_errors:
-            first_error = post_errors[0]
-            raise PackagingError(
-                first_error["code"],
-                first_error["message"],
-                file=first_error["file"],
-                exit_code=1,
+        shutil.copy2(readme_src, staging_dir / "README.md")
+
+        # Pós-validação completa no staging ANTES de tocar no dest_dir
+        validation_summary = _validate_staged_bundle(plugin_root, staging_dir)
+
+        # Troca atômica no mesmo filesystem com backup temporário e rollback
+        if dest_dir.exists() or dest_dir.is_symlink():
+            backup_dir = (
+                parent_dir
+                / f".{dest_dir.name}.backup-{os.getpid()}-{secrets.token_hex(6)}"
             )
+            while backup_dir.exists() or backup_dir.is_symlink():
+                backup_dir = (
+                    parent_dir
+                    / f".{dest_dir.name}.backup-{os.getpid()}-{secrets.token_hex(6)}"
+                )
+            os.replace(dest_dir, backup_dir)
+            try:
+                os.replace(staging_dir, dest_dir)
+                promoted = True
+            except BaseException:
+                if not (dest_dir.exists() or dest_dir.is_symlink()) and (
+                    backup_dir.exists() or backup_dir.is_symlink()
+                ):
+                    os.replace(backup_dir, dest_dir)
+                    backup_dir = None
+                raise
+        else:
+            os.replace(staging_dir, dest_dir)
+            promoted = True
+    except PackagingError:
+        raise
+    except OSError as exc:
+        raise PackagingError(
+            "AGY002",
+            f"Falha de I/O durante exportação atômica do bundle em '{dest_dir}': {exc}",
+            file=str(dest_dir),
+            exit_code=2,
+        ) from exc
+    finally:
+        if not promoted and (staging_dir.exists() or staging_dir.is_symlink()):
+            _remove_path(staging_dir)
+        if promoted and backup_dir is not None and (
+            backup_dir.exists() or backup_dir.is_symlink()
+        ):
+            _remove_path(backup_dir)
+
+    agent_count = (
+        int(validation_summary["agent_count"])
+        if isinstance(validation_summary, dict) and "agent_count" in validation_summary
+        else len(agent_files)
+    )
+    skill_count = (
+        int(validation_summary["skill_count"])
+        if isinstance(validation_summary, dict) and "skill_count" in validation_summary
+        else len(_list_skill_dirs(dest_dir / "skills"))
+    )
 
     return {
         "status": "ok",
@@ -791,8 +1254,115 @@ def export_bundle(
         "plugin": str(manifest_data.get("name", PLUGIN_NAME)),
         "version": str(manifest_data.get("version", "")),
         "dest_dir": str(dest_dir),
-        "agent_count": len(exported_agents),
+        "agent_count": agent_count,
+        "skill_count": skill_count,
         "forbidden_antigravity_tools_found": 0,
+    }
+
+
+def check_installed(
+    plugin_root: Path,
+    dest_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Audita um bundle Antigravity instalado contra o repositório fonte."""
+    plugin_root = Path(plugin_root)
+    target_dest = Path(dest_dir) if dest_dir is not None else DEFAULT_ANTIGRAVITY_DEST
+
+    if not target_dest.is_dir():
+        raise PackagingError(
+            "AGY002",
+            f"Diretório de destino instalado inexistente ou inválido: {target_dest}",
+            file=str(target_dest),
+            exit_code=2,
+        )
+
+    audit = _audit_bundle_directory(plugin_root, target_dest)
+    checked = audit["checked"]
+    return {
+        "status": audit["status"],
+        "action": "check-installed",
+        "plugin": audit["plugin"],
+        "version": audit["version"],
+        "dest_dir": str(target_dest),
+        "checked": checked,
+        "agent_count": checked["agent_count"],
+        "skill_count": checked["skill_count"],
+        "mismatched_files": checked["mismatched_files"],
+        "forbidden_antigravity_tools_found": checked[
+            "forbidden_antigravity_tools_found"
+        ],
+        "errors": audit["errors"],
+    }
+
+
+def install_bundle(
+    plugin_root: Path,
+    marketplace_root: Optional[Path] = None,
+    dest_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Executa sync_agents, run_check e export_bundle(force=True) atômico em sequência."""
+    plugin_root = Path(plugin_root)
+    resolved_marketplace_root = (
+        Path(marketplace_root) if marketplace_root is not None else plugin_root.parent
+    )
+    target_dest = Path(dest_dir) if dest_dir is not None else DEFAULT_ANTIGRAVITY_DEST
+
+    if not plugin_root.is_dir():
+        raise PackagingError(
+            "AGY002",
+            f"Diretório raiz do plugin inexistente: {plugin_root}",
+            file=str(plugin_root),
+            exit_code=2,
+        )
+    if not resolved_marketplace_root.is_dir():
+        raise PackagingError(
+            "AGY002",
+            f"Diretório raiz do marketplace inexistente: {resolved_marketplace_root}",
+            file=str(resolved_marketplace_root),
+            exit_code=2,
+        )
+
+    sync_agents(plugin_root)
+
+    check_report = run_check(plugin_root, resolved_marketplace_root)
+    if check_report["status"] != "ok":
+        return {
+            "status": "error",
+            "action": "install",
+            "plugin": check_report["plugin"],
+            "version": check_report["version"],
+            "dest_dir": str(target_dest),
+            "steps": {
+                "sync_agents": "ok",
+                "check": "error",
+                "export_bundle": "skipped",
+            },
+            "agent_count": check_report["checked"]["agent_count"],
+            "skill_count": len(_list_skill_dirs(plugin_root / "skills")),
+            "forbidden_antigravity_tools_found": check_report["checked"][
+                "forbidden_antigravity_tools_found"
+            ],
+            "errors": check_report["errors"],
+        }
+
+    export_result = export_bundle(plugin_root, target_dest, force=True)
+    return {
+        "status": "ok",
+        "action": "install",
+        "plugin": export_result["plugin"],
+        "version": export_result["version"],
+        "dest_dir": export_result["dest_dir"],
+        "steps": {
+            "sync_agents": "ok",
+            "check": "ok",
+            "export_bundle": "ok",
+        },
+        "agent_count": export_result["agent_count"],
+        "skill_count": export_result["skill_count"],
+        "forbidden_antigravity_tools_found": export_result[
+            "forbidden_antigravity_tools_found"
+        ],
+        "errors": [],
     }
 
 
@@ -1478,13 +2048,26 @@ def run_check(
     }
 
 
+class _PackagingArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser que converte erros de invocação CLI em PackagingError(AGY002)."""
+
+    def error(self, message: str) -> None:
+        raise PackagingError(
+            "AGY002",
+            message,
+            file="",
+            exit_code=2,
+        )
+
+
 def _build_argument_parser() -> argparse.ArgumentParser:
     default_plugin_root = Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser(
+    parser = _PackagingArgumentParser(
         prog="antigravity_packaging.py",
         description=(
             "Utilitário CLI determinístico para sincronização de perfis, exportação "
-            "de bundle e validação multi-host do sdd-builder (Antigravity)."
+            "atômica de bundle, auditoria de instalação e validação multi-host do "
+            "sdd-builder (Antigravity)."
         ),
     )
 
@@ -1498,12 +2081,36 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         "--export-bundle",
         metavar="DEST_DIR",
         type=Path,
-        help="Exporta bundle pronto para instalação Antigravity em DEST_DIR.",
+        help="Exporta atomicamente bundle Antigravity em DEST_DIR.",
     )
     mode.add_argument(
         "--check",
         action="store_true",
         help="Executa todas as validações determinísticas multi-host.",
+    )
+    mode.add_argument(
+        "--check-installed",
+        nargs="?",
+        const=_DEFAULT_DEST_SENTINEL,
+        default=None,
+        metavar="DEST_DIR",
+        type=Path,
+        help=(
+            "Audita o bundle Antigravity instalado em DEST_DIR "
+            f"(padrão: {DEFAULT_ANTIGRAVITY_DEST})."
+        ),
+    )
+    mode.add_argument(
+        "--install",
+        nargs="?",
+        const=_DEFAULT_DEST_SENTINEL,
+        default=None,
+        metavar="DEST_DIR",
+        type=Path,
+        help=(
+            "Executa sync-agents, check e exportação atômica em DEST_DIR "
+            f"(padrão: {DEFAULT_ANTIGRAVITY_DEST})."
+        ),
     )
 
     parser.add_argument(
@@ -1546,17 +2153,21 @@ def _emit_error(exc: PackagingError, as_json: bool) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = _build_argument_parser()
-    args = parser.parse_args(argv)
-
-    plugin_root: Path = args.plugin_root
-    marketplace_root: Path = (
-        args.marketplace_root
-        if args.marketplace_root is not None
-        else plugin_root.parent
-    )
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    want_json = "--json" in raw_argv
 
     try:
+        parser = _build_argument_parser()
+        args = parser.parse_args(argv)
+        want_json = bool(args.json)
+
+        plugin_root: Path = args.plugin_root
+        marketplace_root: Path = (
+            args.marketplace_root
+            if args.marketplace_root is not None
+            else plugin_root.parent
+        )
+
         if args.sync_agents:
             result = sync_agents(plugin_root)
             if args.json:
@@ -1614,8 +2225,60 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             file=sys.stderr,
                         )
             return 0 if report["status"] == "ok" else 1
+
+        if args.check_installed is not None:
+            target_dest = (
+                DEFAULT_ANTIGRAVITY_DEST
+                if args.check_installed is _DEFAULT_DEST_SENTINEL
+                else args.check_installed
+            )
+            report = check_installed(plugin_root, target_dest)
+            if args.json:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+            else:
+                if report["status"] == "ok":
+                    checked = report["checked"]
+                    print(
+                        f"OK: Instalação Antigravity íntegra em {report['dest_dir']} "
+                        f"({report['plugin']} v{report['version']}, "
+                        f"agents={checked['agent_count']}, "
+                        f"skills={checked['skill_count']}, "
+                        f"forbidden_tools={checked['forbidden_antigravity_tools_found']})."
+                    )
+                else:
+                    for err in report["errors"]:
+                        print(
+                            f"[{err['code']}] {err['file']}: {err['message']}",
+                            file=sys.stderr,
+                        )
+            return 0 if report["status"] == "ok" else 1
+
+        if args.install is not None:
+            target_dest = (
+                DEFAULT_ANTIGRAVITY_DEST
+                if args.install is _DEFAULT_DEST_SENTINEL
+                else args.install
+            )
+            result = install_bundle(plugin_root, marketplace_root, target_dest)
+            if args.json:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                if result["status"] == "ok":
+                    print(
+                        f"OK: Bundle Antigravity instalado em {result['dest_dir']} "
+                        f"({result['plugin']} v{result['version']}, "
+                        f"agents={result['agent_count']}, "
+                        f"skills={result['skill_count']})."
+                    )
+                else:
+                    for err in result["errors"]:
+                        print(
+                            f"[{err['code']}] {err['file']}: {err['message']}",
+                            file=sys.stderr,
+                        )
+            return 0 if result["status"] == "ok" else 1
     except PackagingError as exc:
-        return _emit_error(exc, as_json=args.json)
+        return _emit_error(exc, as_json=want_json)
 
     return 2
 

@@ -88,13 +88,15 @@ Execute a pré-checagem de toolchains, runtimes, simuladores, serviços e assina
 
 ### 1.3 Capacidades do Harness e Política de Modelos
 
-Detecte e registre obrigatoriamente as **6 capacidades operacionais** de [model-selection.md](../feature-builder/references/model-selection.md):
-1. `workerSlotCap` (slots totais vs. slots disponíveis para workers; teto efetivo `min(max-workers, workerSlotCap)`)
-2. `cleanContextParam` (parâmetro/primitiva de janela limpa não bifurcada)
-3. `contextTelemetry` (`exposto` vs. `heurística`)
-4. `sessionRollover` (`nativo` vs. `handoff manual`)
-5. `subagentToolRegistry` (`nativo-compatível`, `incompatível-claude-tools`, `não-aplicável`)
-6. `dynamicSubagentFallback` (`disponível (define_subagent)`, `disponível (<primitiva>)`, `indisponível`)
+Detecte e registre obrigatoriamente as **8 capacidades operacionais** de [model-selection.md](../feature-builder/references/model-selection.md):
+1. `harnessToolProfile` — perfil de ferramentas e delegação mapeado para o harness executor detectado entre os **6 harnesses executores** suportados (**Antigravity Agy CLI** → `antigravity-agy-cli`, **Codex** → `codex-native`, **Claude Code** → `claude-code-native`, **OpenCode** → `opencode-adapter`, **Pi** → `pi-native`, **Agent do Grok Build / antigo Cursor** → `grok-build-cursor-native`)
+2. `readOnlyShellCapability` (`desacoplado` | `acoplado-a-write-tools` | `indisponível`) — indica se subagentes conseguem executar comandos shell sem habilitar ferramentas de escrita (`EnableWriteTools: false`)
+3. `workerSlotCap` (slots totais vs. slots disponíveis para workers; teto efetivo `min(max-workers, workerSlotCap)`)
+4. `cleanContextParam` (parâmetro/primitiva de janela limpa não bifurcada)
+5. `contextTelemetry` (`exposto` vs. `heurística`)
+6. `sessionRollover` (`nativo` vs. `handoff manual`)
+7. `subagentToolRegistry` (`nativo-compatível`, `incompatível-claude-tools`, `silent-tool-starvation`, `não-aplicável`)
+8. `dynamicSubagentFallback` (`disponível (define_subagent)`, `disponível (<primitiva>)`, `indisponível`)
 
 Aplique a política de modelos:
 - `implementation-model=inherit` (cobrindo `spec-worker`, `implementation` e `integration`) e `test-model=inherit` (cobrindo `test-authoring`, `test-execution` e `diagnostic`) são os padrões documentados (`origem: default`).
@@ -106,25 +108,37 @@ Aplique a política de modelos:
 Antes do primeiro despacho mutável, apresente um plano conciso contendo:
 - Escopo resolvido, grafo de elegibilidade inicial (`spec` vs. `dev`, Foundations sequenciais e eventuais features `blocked` por ciclo, dependência faltante ou `scope=local-only`).
 - Política de concorrência (`execution`, `max-workers`, `workerSlotCap`), estratégia de worktrees (`auto|on|off`) e ordem de prioridade WIP (`verifying` > `integrating` > `dev_running` > `spec_ready` > `spec_running`).
-- As 6 capacidades detectadas do harness e os modelos por papel com origem (`default`, `preference` ou `explicit`), solicitado e resolvido.
+- As **8 capacidades detectadas do harness** (`harnessToolProfile`, `readOnlyShellCapability`, `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback`) e os modelos por papel com origem (`default`, `preference` ou `explicit`), solicitado e resolvido.
 - `Soft-fails` ambientais detectados no Passo 4.2 e caminho da Camada 1 (`<git-common-dir>/sdd-runs/<run-id>/`).
 
 ### 1.5 Protocolo Oficial de Fallback via `define_subagent`
 
-Se a invocação de um agente pré-declarado do plugin falhar com erro de registro de ferramentas — gatilho literal `unknown component: tool "<Nome>" not found in registry` — ou se `subagentToolRegistry = incompatível-claude-tools` for detectado previamente, aplique deterministicamente o protocolo de [parallel-execution.md](../feature-builder/references/parallel-execution.md):
+Aplique deterministicamente o protocolo de resolução e override de [parallel-execution.md](../feature-builder/references/parallel-execution.md) diante de **qualquer um dos dois modos de incompatibilidade em runtime**:
+- **Modo A — Rejeição explícita no registro (`subagentToolRegistry = incompatível-claude-tools`):** erro retornado pelo host ao instanciar agente pré-declarado com o gatilho literal `unknown component: tool "<Nome>" not found in registry` (ou variante equivalente de ferramenta desconhecida).
+- **Modo B — Ausência silenciosa de ferramentas requeridas pelo papel (`subagentToolRegistry = silent-tool-starvation`):** agente pré-declarado sem `tools:` (ex.: em `antigravity-agents/sdd-*.md`) instanciado sem erro de registro, porém apenas com ferramentas de leitura (`read_file`), sem `write_file`, `edit_file` ou `run_command` exigidos pelo papel — detectado no pré-voo de capacidades ou no primeiro retorno `blocked` por ausência de ferramenta mínima. Nessa situação, aborte imediatamente a tentativa incompleta e recrie o worker com o perfil completo do papel.
 
-1. **Com `dynamicSubagentFallback = disponível (define_subagent)`:**
-   - Acione **imediatamente** `define_subagent` criando workers equivalentes com `EnableWriteTools` estritamente aderente ao papel:
-     - `spec-builder-worker` → `EnableWriteTools: true` (papel `spec-worker`, Steps 1–6 + Auto-Accept Policy de `spec-builder`, proibido de tocar em `docs/prd_map_progress.json`).
-     - `<stack>-specialist-worker` → `EnableWriteTools: true` (papéis `implementation` e `integration`, contrato `work-unit`).
-     - `test-specialist-worker` → `EnableWriteTools: true` (papel `test-authoring`, contrato `work-unit`).
-     - `test-specialist-worker` → `EnableWriteTools: false` e `write_files: []` (papel `test-execution`, gravando logs/bundles via redirecionamento/flags em `<git-common-dir>/sdd-runs/<run-id>/artifacts/`).
-     - `diagnostic-worker` → `EnableWriteTools: false` e `write_files: []` (papel `diagnostic`, incluindo Passo 4.2).
+1. **Com `dynamicSubagentFallback = disponível (define_subagent)` (ou override nativo equivalente do harness):**
+   - Acione **imediatamente** `define_subagent` criando workers equivalentes sem colisão de nomes e com `EnableWriteTools` estritamente aderente ao papel e a `readOnlyShellCapability`:
+     - **Escritores (`EnableWriteTools: true`):**
+       - `spec-builder-worker` → `EnableWriteTools: true` (papel `spec-worker`, Steps 1–6 + Auto-Accept Policy de `spec-builder`, proibido de tocar em `docs/prd_map_progress.json` ou commitar).
+       - `<stack>-specialist-worker` → `EnableWriteTools: true` (papéis `implementation` e `integration`, contrato `work-unit`, escrita restrita a `write_files`).
+       - `test-author-worker` → `EnableWriteTools: true` (exclusivo para o papel `test-authoring`, contrato `work-unit`, sem colisão com `test-runner-worker`).
+     - **Leitura pura (`EnableWriteTools: false`, `write_files: []`):**
+       - `prd-reviewer-worker` → `EnableWriteTools: false` e `write_files: []` (revisão pré-voo de PRD / spec gap analysis, leitura pura sem shell).
+       - `diagnostic-readonly-worker` → `EnableWriteTools: false` e `write_files: []` (papel `diagnostic` somente leitura, inspeção de arquivos/logs/bundles em disco sem comandos shell).
+     - **Execução shell sob contrato imutável (`write_files: []`):**
+       - `test-runner-worker` → exclusivo para o papel `test-execution` com `write_files: []` (gravando logs/bundles apenas via redirecionamento/flags em `<git-common-dir>/sdd-runs/<run-id>/artifacts/`).
+       - `diagnostic-shell-worker` → exclusivo para o papel `diagnostic` com comandos CLI / Passo 4.2 e `write_files: []`.
+       - **Regra de `EnableWriteTools` para `test-runner-worker` e `diagnostic-shell-worker`:**
+         - Se `readOnlyShellCapability = desacoplado`: `EnableWriteTools: false` (sem elevação de escrita).
+         - Se `readOnlyShellCapability = acoplado-a-write-tools`: `EnableWriteTools: true` estritamente sob `write_files: []`, **exigindo obrigatoriamente auditoria pré/pós-unidade do working tree** (`git status --porcelain=v1` + checksum/stat antes do despacho e imediatamente após o retorno, excluindo o diretório externo de artefatos `<git-common-dir>/sdd-runs/<run-id>/artifacts/` fora do working tree):
+           - **Working tree intacto:** registre o desvio **`readonly-shell-elevation`** (estritamente separado de `tool-registry-fallback`) no `ledger.json` e em **Desvios de Orquestração** com `unit_id`, `actionability: "harness-limitation"`, `reason` e `requeue_opportunity`, e aceite o retorno do worker.
+           - **Qualquer arquivo criado, modificado ou removido no working tree:** **invalide imediatamente a unidade como `failed`** (mesmo que os testes tenham sido reportados como aprovados), registre os caminhos violadores e o desvio `readonly-shell-elevation` (`unit_id`, `actionability: "harness-limitation"`) no `ledger.json`, **bloqueie a aprovação da fase** (isolada ao ramo da feature no DAG) e reconcilie o working tree preservando diffs preexistentes — **nunca** execute `git reset --hard` cego.
    - Preserve obrigatoriamente `model: inherit` (ou override válido), janela limpa não bifurcada (`cleanContextParam`), reciclagem de slot por unidade, teto `min(max-workers, workerSlotCap)` e o contrato integral de `spec-builder`/`work-unit`.
-   - Registre imediatamente o desvio `tool-registry-fallback` no `ledger.json` e na seção **Desvios de Orquestração** do relatório final, com `reason` (o erro literal recebido) e `requeue_opportunity` (ex.: atualizar o bundle Antigravity via `scripts/antigravity_packaging.py --export-bundle`).
-   - **Proibição explícita:** quando `define_subagent` estiver disponível, é **proibido** degradar para execução inline no orquestrador, silenciar o erro ou abrir mão do paralelismo.
-2. **Com `dynamicSubagentFallback = indisponível`:**
-   - Como esta skill executa **exclusivamente em projeto único** (nunca em `mode=solution`), aplique degradação sequencial/inline controlada com ciência das restrições, registrando imediatamente **`tool-registry-fallback` + `inline-unit`** no `ledger.json` e em **Desvios de Orquestração**, e preservando integralmente os checklists Step 5 da spec, a validação final (Passo 8), os critérios de aceite e a atualização do roadmap (Passo 9).
+   - Registre imediatamente o desvio `tool-registry-fallback` (separado de `readonly-shell-elevation`) no `ledger.json` e na seção **Desvios de Orquestração** do relatório final, com `unit_id`, `actionability` (`user-action` para atualização do bundle no Modo A; `harness-limitation` quando estrutural do carregamento de agentes no Modo B ou `user-action` quando corrigível pelo bundle), `reason` (erro literal ou diagnóstico de `silent-tool-starvation`) e `requeue_opportunity` com o comando executável completo: `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`.
+   - **Proibição explícita:** quando `define_subagent` estiver disponível, é proibido degradar para execução inline no orquestrador, silenciar o erro (Modo A ou Modo B) ou abrir mão do paralelismo.
+2. **Com `dynamicSubagentFallback = indisponível` ou `readOnlyShellCapability = indisponível`:**
+   - Como esta skill executa **exclusivamente em projeto único** (nunca em `mode=solution`), aplique degradação sequencial/inline controlada com ciência das restrições, registrando imediatamente **`tool-registry-fallback` + `inline-unit`** (ou **`readonly-shell-elevation` + `inline-unit`** quando `readOnlyShellCapability = indisponível`) com `unit_id` e `actionability` (`user-action` | `harness-limitation`) no `ledger.json` e em **Desvios de Orquestração**, e preservando integralmente os checklists Step 5 da spec, a validação final (Passo 8), os critérios de aceite e a atualização do roadmap (Passo 9).
 
 ---
 
@@ -206,9 +220,9 @@ O orquestrador raiz é o **único escritor** de operações Git (`add`, `commit`
 - **Falha em `spec(Fx)`** (erro de worker ou não conformidade nos checklists do Step 5):
   - Mantenha `status: todo` no roadmap, **não** grave `specPath` e **não** commite arquivos incompletos na branch de integração.
   - Marque `Fx` como `blocked` no `ledger.json` com a causa exata.
-- **Hard-fail em `dev(Fx)`** (excedeu o limite de retries — padrão `3` — ou Passo 8.5 resultou em `completed with regressions`, `incomplete` ou `aborted`):
+- **Hard-fail em `dev(Fx)`** (excedeu o limite de retries — padrão `3`, violação de auditoria pré/pós-unidade do working tree em unidade `write_files: []` não reconciliada, ou Passo 8.5 resultou em `completed with regressions`, `incomplete` ou `aborted`):
   - Mantenha `status: in-progress` no roadmap com o motivo objetivo em `note` (**nunca** marque `done`).
-  - Pare novos despachos da feature, aguarde/encerre workers ativos daquela feature, preserve diffs/worktree para diagnóstico e marque `Fx` como `blocked` no agendador.
+  - Pare novos despachos da feature, aguarde/encerre workers ativos daquela feature, preserve diffs/worktree para diagnóstico (sem `git reset --hard` cego) e marque `Fx` como `blocked` no agendador.
 - **Propagação restrita ao subgrafo dependente:**
   - Propague `blocked` **apenas** aos dependentes diretos e transitivos de `Fx` no DAG.
   - Todos os ramos independentes de `Fx` **continuam executando normalmente** até sua conclusão. Nunca aborte a sessão inteira por falha em um ramo isolado.
@@ -225,11 +239,11 @@ Somente quando `save-run-report[=<caminho>]` tiver sido informado, exporte a có
 
 Apresente no chat o relatório consolidado contendo:
 1. **Resumo do Pipeline:** alvo, `run-id`, branch de integração, `HEAD` final, modo efetivo (`parallel|sequential`), `max-workers` / `workerSlotCap`, worktrees (`auto|on|off`), caminhos Camada 1 / Camada 2 e métricas de contexto/checkpoints/rollovers.
-2. **Capacidades do Harness e Modelos:** as 6 capacidades (`workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback`), mais origem (`default`, `preference`, `explicit`) e modelos **solicitado → resolvido → efetivo** (ou `não informado pelo host`) para programação (`spec-worker`/`implementation`/`integration`) e testes (`test-authoring`/`test-execution`/`diagnostic`).
+2. **Capacidades do Harness e Modelos:** as **8 capacidades** (`harnessToolProfile`, `readOnlyShellCapability`, `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback`), mais origem (`default`, `preference`, `explicit`) e modelos **solicitado → resolvido → efetivo** (ou `não informado pelo host`) para programação (`spec-worker`/`implementation`/`integration`) e testes (`test-authoring`/`test-execution`/`diagnostic`).
 3. **Status por Feature:** tabela com `ID`, estado final no DAG (`done` / `blocked`), `status` no roadmap (`done` / `in-progress` / `todo`), `specPath`, commits de spec e implementação na branch de integração e resumo dos critérios de aceite (✓ / ✗ / —) com rastreabilidade TC→AC vinculada ao `tested_commit` SHA.
 4. **Desvios (obrigatoriamente separados):**
    - **Adaptações de Spec/Código:** divergências estruturais legítimas absorvidas durante a implementação.
-   - **Desvios de Orquestração:** lista cronológica de ocorrências (`tool-registry-fallback`, `inline-unit`, `worker-reuse`, `missing-clean-fork`, `fragmented-validation`) com `timestamp`, `reason` literal e `requeue_opportunity`.
+   - **Desvios de Orquestração:** lista cronológica de ocorrências (`tool-registry-fallback`, `readonly-shell-elevation`, `inline-unit`, `worker-reuse`, `missing-clean-fork`, `fragmented-validation`) — separando formalmente `readonly-shell-elevation` de `tool-registry-fallback` — com `timestamp`, `unit_id`, `actionability` (`user-action` | `harness-limitation`), `reason` literal e `requeue_opportunity` (usando `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force` quando aplicável ao bundle Antigravity).
 5. **Soft-fails e Falhas Pré-existentes:** achados do Passo 4.2, checks pulados por ambiente (incluindo comando `xcodebuild` reproduzível em bloqueio macOS de `XCUITest`) e falhas pré-existentes da branch.
 6. **Ramos Bloqueados e Causa-Raiz:** features que falharam em `spec` ou `dev`, seus dependentes transitivos bloqueados (e eventuais consumers bloqueados por `scope=local-only`) e o próximo passo recomendado para retomada.
 
@@ -241,8 +255,8 @@ Apresente no chat o relatório consolidado contendo:
 - Executar o **Passo 0** (sonda de `docs/solutions/*/solution.json` e diretório neutro) **antes** de ler `docs/PRD.md`, abrir workers ou tocar no roadmap, respeitando precedência absoluta de `solution-builder`.
 - Manter um **único orquestrador na sessão raiz** conduzindo o agendador DAG plano e um **pool único** `min(max-workers, workerSlotCap)` compartilhado entre `spec-worker` e `work-unit`, com janela limpa (`cleanContextParam`) e reciclagem de slot ao concluir cada unidade.
 - Impor a ordem estrita de prioridade WIP (`verifying` > `integrating` > `dev_running` > `spec_ready` > `spec_running`) e as duas barreiras formais: `spec(Fx)` só após todas as `deps(Fx)` em `done` na branch principal (e Foundations sequenciais em greenfield/Partial Foundation); `dev(Fx)` liberado imediatamente após `spec(Fx)` validada, registrada em `specPath` e commitada.
-- Executar o Passo 4.2 em unidade `diagnostic` somente leitura, detectar as 6 capacidades do harness e apresentar o Plano Inicial com `inherit` padrão sem perguntar por modelos ausentes.
-- Diante de `unknown component: tool "<Nome>" not found in registry` (ou `subagentToolRegistry = incompatível-claude-tools`) com `dynamicSubagentFallback = disponível (define_subagent)`, acionar imediatamente `define_subagent` com o mapeamento exato de `EnableWriteTools` por papel, preservando paralelismo, `model: inherit` (ou override válido) e janela limpa, e registrando `tool-registry-fallback` em `ledger.json` e em **Desvios de Orquestração** (`reason` + `requeue_opportunity`).
+- Executar o Passo 4.2 em unidade `diagnostic` (`diagnostic-shell-worker`, `write_files: []`), detectar as **8 capacidades do harness** (incluindo `harnessToolProfile` e `readOnlyShellCapability`) e apresentar o Plano Inicial com `inherit` padrão sem perguntar por modelos ausentes.
+- Diante do Modo A (`unknown component: tool "<Nome>" not found in registry`, `subagentToolRegistry = incompatível-claude-tools`) ou do Modo B (`silent-tool-starvation`: agente pré-declarado sem `tools:` instanciado apenas com `read_file`) com `dynamicSubagentFallback = disponível (define_subagent)`, acionar imediatamente `define_subagent` com o mapeamento sem colisão (`spec-builder-worker`, `<stack>-specialist-worker`, `test-author-worker`, `prd-reviewer-worker`, `diagnostic-readonly-worker`, `test-runner-worker`, `diagnostic-shell-worker`), executando auditoria pré/pós-unidade do working tree (`git status --porcelain=v1` + checksum/stat) em toda unidade `write_files: []` sob `readOnlyShellCapability = acoplado-a-write-tools` (invalidando imediatamente como `failed` sem `git reset --hard` cego em caso de mutação), separando `readonly-shell-elevation` (`actionability: harness-limitation`) de `tool-registry-fallback` no `ledger.json` e em **Desvios de Orquestração** com `unit_id`, `actionability`, `reason` e comando completo em `requeue_opportunity` (`python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`).
 - Serializar no orquestrador todas as escritas do roadmap (lock POSIX `mkdir docs/prd_map_progress.lock`), commits (stage explícito), criação/remoção de worktrees e `git merge --no-ff`, fechando cada feature incrementalmente após o Passo 8 (`test-execution` no `HEAD` final com parse de bundles e mesmo `tested_commit` SHA).
 - Isolar falhas por ramo do DAG: manter `status: todo` sem `specPath` em falha de `spec(Fx)`, manter `status: in-progress` com `note` em hard-fail de `dev(Fx)` e propagar `blocked` apenas aos dependentes diretos/transitivos, mantendo ramos independentes em execução.
 - Persistir estado operacional apenas na Camada 1 (`<git-common-dir>/sdd-runs/<run-id>/`) com campos aditivos retrocompatíveis (`pipeline_mode`, `feature_states`, `units[].stage`), aplicando checkpoint em ≤ 30% e rollover em ≤ 20% de contexto livre.
@@ -251,7 +265,7 @@ Apresente no chat o relatório consolidado contendo:
 - Executar em `mode=solution`, atuar como sub-orquestrador de `solution-builder`, operar em diretório neutro ou editar qualquer arquivo em `docs/solutions/`.
 - Despachar `sdd-spec-builder` ou `sdd-feature-builder` como sub-orquestradores que tentem abrir netos, ou adicionar um 14º agente ao plugin.
 - Iniciar `spec(Fx)` com dependência local ainda não integrada (`done` no `HEAD`), ou aguardar outras specs da mesma onda concluírem para liberar `dev(Fx)`.
-- Degradar para execução inline, silenciar erro de registro de ferramentas ou abrir mão do paralelismo quando `define_subagent` estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`).
+- Degradar para execução inline, silenciar erro de registro de ferramentas (Modo A) ou ausência silenciosa de ferramentas (Modo B / `silent-tool-starvation`), ou abrir mão do paralelismo quando `define_subagent` estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`).
 - Reutilizar um worker entre features ou entre papéis, editar arquivos compartilhados de integração inline no orquestrador quando houver workers disponíveis, ou permitir que workers escrevam em `docs/prd_map_progress.json`, façam stage/commit ou deleguem subagentes.
 - Usar `git add -A` / `git add .`, commitar `<git-common-dir>/sdd-runs/` ou marcar `status: done` para feature cujo Passo 8 não resultou em `success` (ou cujo E2E foi bloqueado em macOS e marcado falsamente como `passed`).
 - Abandonar ramos independentes do DAG por causa de falha isolada em outra feature, ou acumular múltiplas features abertas em `in-progress` até o fim da sessão.
