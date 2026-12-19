@@ -47,11 +47,17 @@ Toda unidade deve receber um **Pacote Autocontido de Unidade (Self-Contained Uni
   saída para logs/artefatos (ex.: `<git-common-dir>/sdd-runs/<run-id>/artifacts/`) e
   recursos exclusivos concedidos (build, banco, porta, simulador, fixtures).
 - Critério de término, harness (incluindo `harnessToolProfile` e `readOnlyShellCapability`
-  quando informado: `desacoplado`, `acoplado-a-write-tools` ou `indisponível`), origem do modelo
-  (`default`, `preference` ou `explicit`), solicitado (override/preferência ou `inherit` padrão),
-  ID resolvido para despacho, fallbacks já autorizados e orçamento de tentativas restante.
-  Programação/integração recebem `implementation-model`; autoria/execução de testes e diagnóstico
-  recebem `test-model`.
+  quando informado: `desacoplado`, `acoplado-a-write-tools` ou `indisponível`), campos de modelo
+  — origem do modelo (`model_origin`: `default`, `preference` ou `explicit`), solicitado
+  (`model_requested`: override/preferência ou `inherit` padrão) e ID resolvido para despacho
+  (`model_resolved`: `inherit` ou ID real no harness) —, campos de esforço de raciocínio
+  (`reasoning`) — `reasoning_origin` (`default` | `preference` | `explicit`), `reasoning_requested`
+  (`inherit` ou nível explícito, ex.: `Low`, `Medium`, `High`, `XHigh`) e `reasoning_resolved`
+  (`inherit`, nível resolvido no harness ou `não suportado pelo host`) —, fallbacks já
+  autorizados e orçamento de tentativas restante.
+  Programação/integração recebem `implementation-model`/`implementation-reasoning` (ou override
+  individual do papel, quando informado); autoria/execução de testes e diagnóstico recebem
+  `test-model`/`test-reasoning` (ou override individual do papel, quando informado).
 - **Campos adicionais para projetos Apple/Xcode (`*.xcodeproj` / `*.xcworkspace`):**
   - `derived_data_path` (**obrigatório** em projetos Xcode): caminho explícito e compartilhado passado em `-derivedDataPath` tanto para `xcodebuild build` / `xcodebuild build-for-testing` quanto para `xcodebuild test-without-building` (padrão canônico quando o projeto não impõe outro: `<git-common-dir>/sdd-runs/<run-id>/artifacts/DerivedData`, ou `<git-common-dir>/sdd-runs/<run-id>/artifacts/DerivedData-<feature-id>` em Wave Mode).
   - `ui_test_env_status` (**opcional**: `ready` | `soft-fail:local-auth-shield`): resultado da pré-checagem de sessão gráfica macOS no Passo 4.2, evitando disparo cego de `XCUITest` sob tela bloqueada ou prompt de autenticação ativo.
@@ -162,13 +168,26 @@ histórico das outras unidades; retries recebem apenas o contrato e o erro neces
   ausente separadamente. Zero testes executados não comprova os casos atribuídos.
 - Não declare falha preexistente sem evidência anterior à alteração; o orquestrador
   decide a classificação final e controla o limite de retries entre workers.
-- O worker não escolhe nem troca seu próprio modelo. Repita o modelo informado pelo host
-  quando disponível; caso contrário, escreva `não informado pelo host`, sem inferir pela
-  identidade do agente ou pelo texto do prompt. Se o host informar substituição que
-  contrarie uma preferência/restrição ou ID explícito, sem fallback autorizado, devolva
-  `blocked` antes de editar/executar para o orquestrador resolver. A resolução normal de
+- **Validação real de modelo e `reasoning` (zero simulação textual):** o worker **nunca**
+  escolhe, troca nem simula seu próprio modelo ou esforço de raciocínio (`reasoning`) apenas
+  via texto no prompt — somente o mecanismo nativo do harness comprova aplicação. Repita o
+  modelo e o nível de `reasoning` efetivamente informados pelo host quando disponíveis; caso
+  o host não informe o valor aplicado, escreva exatamente `não informado pelo host` em
+  `model_effective` e/ou `reasoning_effective`, sem inferir pela identidade do agente ou pelo
+  texto do prompt. Quando o host não suportar controle nativo de `reasoning` por chamada/perfil,
+  registre o literal exato `não suportado pelo host` em `reasoning_effective` (e em
+  `reasoning_resolved` quando aplicável), exigindo confirmação explícita ou ajuste para `inherit`
+  pelo orquestrador caso um nível explícito de `reasoning` tenha sido solicitado (`MP004`). Se o
+  host aplicar ou informar substituição ou incompatibilidade de modelo ou `reasoning`
+  (`MP002`/`MP003`/`MP004`) que contrarie uma preferência/restrição ou override explícito sem
+  fallback ou confirmação autorizada — ou override não verificável oriundo de catálogo apenas
+  informativo sem acesso da conta verificado (`MP005`) —, devolva `blocked` antes de
+  editar/executar informando papel, valor solicitado, motivo e alternativas reais para o
+  orquestrador resolver, sem substituição silenciosa por `inherit`. A resolução normal de
   `inherit`, dentro das restrições aplicáveis, não exige confirmação. Registre origem,
-  solicitado, resolvido e efetivo; herança não autoriza substituir um override incompatível.
+  solicitado, resolvido e efetivo tanto de modelo quanto de `reasoning` (`reasoning_origin`,
+  `reasoning_requested`, `reasoning_resolved`, `reasoning_effective`); herança não autoriza
+  substituir um override incompatível.
 
 ### Contrato de validação Apple/Xcode
 
@@ -188,6 +207,9 @@ Harness: <nome>
 Origem do modelo: default | preference | explicit
 Modelo solicitado: <nome/inherit/ID> | Resolvido: <herança ou ID do harness>
 Modelo efetivo: <ID ou não informado pelo host>
+Origem do reasoning: default | preference | explicit (reasoning_origin)
+Reasoning solicitado: <nível/inherit> (reasoning_requested) | Reasoning resolvido: <inherit, nível resolvido ou não suportado pelo host> (reasoning_resolved)
+Reasoning efetivo: <nível informado pelo host, não suportado pelo host ou não informado pelo host> (reasoning_effective)
 Arquivos criados/modificados: <lista exata ou nenhum>
 Contratos entregues: <assinaturas/exports relevantes>
 Comandos: <diretório, comando, timeout, código de saída, resumo ou não executado e motivo>

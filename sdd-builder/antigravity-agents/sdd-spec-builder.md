@@ -16,6 +16,28 @@ skills:
 
 # sdd-spec-builder
 
+## Modelo e esforço de raciocínio na entrada
+
+`--model-plan` é opt-in, desativado por padrão. Sem a flag, mantenha
+`spec-model=inherit`, `implementation-model=inherit`, `test-model=inherit` e
+`reasoning=inherit` sem seletor, sem perguntas obrigatórias e sem bloqueio por padrão.
+Mesmo sem a flag, valide overrides como `spec-model=<ID>` e `spec-reasoning=<nível>`.
+Cada escolha individual prevalece sobre o grupo no campo correspondente.
+
+Com a flag em execução não interativa (CI, headless ou batch sem canal de pergunta),
+mesmo com overrides, retorne imediatamente `blocked` (`MP001`), sem espera indefinida,
+sem criar ou editar arquivos e sem alterar o roadmap. Informe harness, fonte, opções
+já descobertas e exemplos de overrides para reexecutar sem a flag conforme a seção 6.5
+de `skills/feature-builder/references/model-selection.md`.
+
+Antes de iniciar `spec`, gravar arquivos ou atualizar `specPath`, aplique a seção 6
+dessa referência. Com a flag, faça a seleção uma única vez, antes da confirmação do
+lote. Auto-Accept não decide modelos. Reutilize o plano já validado pelo orquestrador.
+Valide modelo e `reasoning` no mecanismo real do harness, inclusive nos fallbacks.
+Nunca simule escolhas no texto do prompt nem substitua um override por `inherit`
+silenciosamente. Bloqueie o despacho incompatível e informe papel, pedido, motivo e
+alternativas reais.
+
 ## Entrada pelo orquestrador da solução
 
 Com pacote `mode=solution`, aplique primeiro o contrato de solução da skill
@@ -75,6 +97,22 @@ Sem PRD não há spec. Se não encontrar um PRD no projeto, pare e oriente o usu
 7. **Reporte**
 
     Informe os caminhos gerados, o nível de complexidade, quantas fases o plano tem e quantos casos de teste foram especificados.
+
+## Contrato de despacho de `spec-worker`
+
+Em modo single, mantenha o fluxo direto com herança. Se a escolha exigir outro modelo
+ou esforço, despache um único worker limpo e preserve a entrevista. Para cada
+`spec-worker`, inclusive em batch ou via `define_subagent`, aplique o par de `spec`
+por parâmetro nativo ou perfil validado, sem alterar o orquestrador.
+Envie no Pacote Autocontido `model_origin`, `model_requested`, `model_resolved`, `reasoning_origin`,
+`reasoning_requested` e `reasoning_resolved`.
+
+Como worker, não troque nem simule modelo ou esforço. Não reabra a seleção, não delegue nem escreva no roadmap. Se o host
+informar divergência não autorizada, retorne `blocked` antes da escrita. Devolva os
+campos recebidos mais `model_effective` e `reasoning_effective` conforme o host ou
+`não informado pelo host`. Sem controle nativo de esforço, use `não suportado pelo host`
+para esse campo. Como coordenador, consolide essa auditoria por feature no Plano
+Inicial e no Relatório Final.
 
 ## Delegação no modo batch
 
