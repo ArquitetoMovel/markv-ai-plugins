@@ -55,6 +55,7 @@ FRONTMATTER_BYTES_RE = re.compile(
 SUBAGENT_TOOL_REGISTRY_VALUES: Tuple[str, ...] = (
     "nativo-compatível",
     "incompatível-claude-tools",
+    "silent-tool-starvation",
     "não-aplicável",
 )
 DYNAMIC_SUBAGENT_FALLBACK_VALUES: Tuple[str, ...] = (
@@ -1061,8 +1062,10 @@ class TestSDDContracts(unittest.TestCase):
                 "spec-builder-worker",
                 "prd-reviewer-worker",
                 "<stack>-specialist-worker",
-                "test-specialist-worker",
-                "diagnostic-worker",
+                "test-author-worker",
+                "test-runner-worker",
+                "diagnostic-readonly-worker",
+                "diagnostic-shell-worker",
             ):
                 self.assertIn(
                     worker_name,

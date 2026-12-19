@@ -36,7 +36,7 @@ local relevante. O modelo da conversa e a presença de `.claude/`, `.cursor/` ou
 no repositório não comprovam qual harness está ativo.
 
 Registre harness, fonte da identificação, delegação, concorrência, profundidade, seleção
-nativa por chamada/perfil/sessão e as seis capacidades operacionais obrigatórias abaixo:
+nativa por chamada/perfil/sessão e as oito capacidades operacionais obrigatórias abaixo:
 
 | Capacidade | O que detectar e registrar |
 | --- | --- |
@@ -44,8 +44,25 @@ nativa por chamada/perfil/sessão e as seis capacidades operacionais obrigatóri
 | `workerSlotCap` | Distinção entre slots totais do host e slots disponíveis para workers (ex.: `4 totais = 1 orquestrador + 3 workers`). `max-workers` efetivo é sempre `min(max-workers, workerSlotCap)`. |
 | `contextTelemetry` | Se o host expõe `%` de contexto livre (`exposto`) ou se os gatilhos de checkpoint (≤30%) e rollover (≤20%) usarão heurística de fallback por turnos/unidades (`heurística`). |
 | `sessionRollover` | Se o host suporta continuação limpa em uma nova sessão de orquestrador a partir de `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` (`nativo` ou `handoff manual`). |
-| `subagentToolRegistry` | Resultado da detecção de compatibilidade dos agentes pré-declarados do plugin com o registro de ferramentas do host. Valores permitidos: `nativo-compatível`, `incompatível-claude-tools`, `não-aplicável`. A ocorrência do erro `unknown component: tool "<Nome>" not found in registry` ao invocar um agente pré-declarado classifica imediatamente o registro como `incompatível-claude-tools`. |
+| `subagentToolRegistry` | Resultado da detecção de compatibilidade dos agentes pré-declarados do plugin com o registro e carregamento de ferramentas do host. Valores permitidos: `nativo-compatível`, `incompatível-claude-tools`, `silent-tool-starvation`, `não-aplicável`. A ocorrência do erro `unknown component: tool "<Nome>" not found in registry` ao invocar um agente pré-declarado classifica imediatamente o registro como `incompatível-claude-tools` (**Modo A** — rejeição explícita). Quando um agente pré-declarado é instanciado sem erro de registro, porém sem as ferramentas mínimas exigidas pelo papel (por exemplo, perfil sem `tools:` carregado apenas com `read_file`, sem `write_file`/`edit_file`/`run_command`), classifique imediatamente como `silent-tool-starvation` (**Modo B** — ausência silenciosa). |
 | `dynamicSubagentFallback` | Disponibilidade de definição dinâmica de subagentes no host para contornar incompatibilidade de registro de ferramentas sem degradar para execução inline. Valores permitidos: `disponível (define_subagent)`, `disponível (<primitiva>)`, `indisponível`. |
+| `harnessToolProfile` | Perfil unificado de ferramentas e delegação mapeado para o harness executor ativo entre os 6 harnesses suportados. Valores permitidos: `antigravity-agy-cli`, `codex-native`, `claude-code-native`, `opencode-adapter`, `pi-native`, `grok-build-cursor-native`. |
+| `readOnlyShellCapability` | Indica se subagentes do harness conseguem executar comandos shell sem habilitar ferramentas de escrita (`EnableWriteTools: false`). Valores permitidos: `desacoplado`, `acoplado-a-write-tools`, `indisponível`. Quando `acoplado-a-write-tools`, unidades com `write_files: []` que exigem shell (`test-runner-worker`, `diagnostic-shell-worker`) só podem elevar `EnableWriteTools: true` sob auditoria pré/pós-unidade do working tree (`git status --porcelain=v1` + checksum/stat) e registro obrigatório de `readonly-shell-elevation` (`actionability: harness-limitation`). |
+
+### Matriz unificada de detecção e perfil de ferramentas (6 harnesses executores)
+
+A adaptação em runtime cobre os **6 harnesses executores** abaixo operando sobre os **5 empacotamentos físicos existentes** (Claude Code, Agent do Grok Build / Cursor, GitHub Copilot CLI, OpenCode 2.2.6 e Antigravity CLI) e exatamente os **13 agentes sincronizados**, sem criar um 14º agente nem diretórios físicos novos para Codex ou Pi:
+
+| Harness Executor | Empacotamento Físico Utilizado | Perfil de Ferramentas e Subagentes (`harnessToolProfile`) | `readOnlyShellCapability` Padrão | Estratégia de Resolução / Override em Runtime |
+| --- | --- | --- | --- | --- |
+| **Antigravity Agy CLI** | `.antigravity-plugin/plugin.json` + `antigravity-agents/` (bundle exportado) | `antigravity-agy-cli` (`read_file`, `write_file`, `edit_file`, `run_command`, `define_subagent` / `invoke_subagent`) | `acoplado-a-write-tools` (ou `desacoplado` se versão futura expuser shell read-only sem `EnableWriteTools`) | Detectar Modo A (erro de registro Claude tools) e Modo B (`silent-tool-starvation` em agentes sem `tools:`); acionar `define_subagent` com worker específico do papel; aplicar auditoria pré/pós-unidade e registrar `readonly-shell-elevation` em workers shell `write_files: []`. |
+| **Codex** | Fontes canônicas (`agents/` + `skills/`) — sem diretório físico dedicado | `codex-native` (ferramentas nativas de leitura/edição/shell e delegação de subagentes da sessão) | `desacoplado` (ou detectar via sandbox/flags da sessão; fallback para `acoplado-a-write-tools` se escrita e shell forem acoplados) | Resolver papéis diretamente sobre as skills compartilhadas e primitivas nativas de subagente da sessão; se houver restrição de ferramentas no papel, aplicar override por chamada/sessão sem degradar para inline. |
+| **Claude Code** | `.claude-plugin/plugin.json` + `agents/` + `skills/` | `claude-code-native` (`Read`, `Glob`, `Grep`, `Write`, `Edit`, `Bash`, `Task`) | `desacoplado` (ferramentas granulares por agente; `Bash` separável de `Write`/`Edit`) | Usar diretamente os 13 agentes canônicos em `agents/sdd-*.md` via `Task`; nenhuma tradução necessária no fluxo padrão. |
+| **OpenCode (2.2.6)** | Pacote `sdd-builder/opencode/` (`opencode-sdd-builder`) | `opencode-adapter` (`sdd_dispatch`, `sdd_models` e perfis gerados em `dist/` a partir de `agents/` + `skills/`) | `desacoplado` (permissões por perfil/sessão geradas pelo adaptador TypeScript) | Usar `sdd_dispatch` (contexto limpo, retorno limitado, 3 slots globais e locks Git granulares) conforme skill `sdd-opencode`. |
+| **Pi** | Fontes canônicas (`agents/` + `skills/`) — sem diretório físico dedicado | `pi-native` (ferramentas nativas expostas pela sessão Pi e delegação equivalente) | Detectar em runtime (`desacoplado` \| `acoplado-a-write-tools` \| `indisponível` conforme schema da sessão Pi) | Mapear papéis em runtime usando o schema real exposto pela sessão Pi; diante de Modo A/Modo B, aplicar override dinâmico se disponível ou fallback controlado (single-project) / `blocked` (`mode=solution`). |
+| **Agent do Grok Build (antigo Cursor)** | `.cursor-plugin/plugin.json` + `agents/` + `skills/` | `grok-build-cursor-native` (ferramentas e subagentes nativos do ambiente Grok Build / Cursor) | `desacoplado` (ou `acoplado-a-write-tools` conforme política da sessão) | Consumir os 13 agentes canônicos e skills compartilhadas via mecanismo nativo de subagentes do ambiente Grok Build / Cursor; aplicar override determinístico em caso de incompatibilidade de registro ou ausência silenciosa de ferramenta. |
+
+> **Nota sobre GitHub Copilot CLI:** o 5º empacotamento físico (`plugin.json` + `copilot-agents/sdd-*.agent.md`) permanece integralmente preservado e sincronizado com os 13 agentes canônicos, sem regressão nos validadores multi-host.
 
 Use o schema real da ferramenta e confira se um override exige contexto novo ou parâmetro
 específico. Não invente chamadas universais.
@@ -76,7 +93,7 @@ Prepare um plano concreto e curto a partir de `plan.md`, sem o reescrever. Mostr
 
 - Feature(s), fases, unidades, especialistas e dependências.
 - Paralelismo elegível, integrações exclusivas, validações de cada fase e uso de worktrees (quando em modo onda/multi-feature).
-- Harness, modo efetivo, `workerSlotCap` (slots totais vs. slots de worker), `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback` e limitações relevantes (obrigatórios no Plano Inicial e no Relatório Final).
+- Harness, `harnessToolProfile`, `readOnlyShellCapability`, modo efetivo, `workerSlotCap` (slots totais vs. slots de worker), `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback` e limitações relevantes (obrigatórios no Plano Inicial e no Relatório Final).
 - Modelo e origem por papel. `implementation-model` cobre `implementation` e `integration`;
   `test-model` cobre `test-authoring`, `test-execution` e `diagnostic`, inclusive retries e verificação
   final. Nenhum deles troca o modelo do orquestrador.
@@ -85,9 +102,10 @@ Exemplo sem preferência de modelos:
 
 ```text
 Plano de implementação: F03
+Harness: <harness detectado> | Perfil: harnessToolProfile=<antigravity-agy-cli|codex-native|claude-code-native|opencode-adapter|pi-native|grok-build-cursor-native> | Shell somente leitura: readOnlyShellCapability=<desacoplado|acoplado-a-write-tools|indisponível>
 Execução: parallel | Slots: 4 totais (1 orquestrador + 3 workers) | Máximo de workers: 3
 Isolamento: cleanContextParam=<parâmetro detectado> | Telemetria: <exposto/heurística> | Rollover: <nativo/handoff manual>
-Registro de ferramentas: subagentToolRegistry=<nativo-compatível|incompatível-claude-tools|não-aplicável> | Fallback dinâmico: dynamicSubagentFallback=<disponível (define_subagent)|indisponível>
+Registro de ferramentas: subagentToolRegistry=<nativo-compatível|incompatível-claude-tools|silent-tool-starvation|não-aplicável> | Fallback dinâmico: dynamicSubagentFallback=<disponível (define_subagent)|indisponível>
 Fase 1: contratos e registros (unidade exclusiva de integration), em sequência.
 Fase 2: implementação e autoria de testes independentes (slots reciclados por unidade); execução após convergência.
 Fase 3: integração, suíte completa e critérios de aceite.
