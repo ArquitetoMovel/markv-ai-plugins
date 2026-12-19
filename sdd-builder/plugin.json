@@ -1,13 +1,13 @@
 {
   "name": "sdd-builder-plugin",
   "description": "Desenvolvimento orientado a spec para projetos e soluções multiprojeto: PRDs incrementais, contratos por revisão e implementação isolada com líder e artefatos replicados",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": {
     "name": "Alexandre Danelon (Arquiteto Móvel)",
     "email": "alexandre.danelon@outlook.com"
   },
   "license": "MIT",
   "keywords": ["sdd", "spec-driven-development", "prd", "spec", "feature-builder", "roadmap", "multi-project", "solution"],
-  "agents": "copilot-agents/",
+  "agents": "agents/",
   "skills": ["skills/"]
 }

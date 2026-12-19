@@ -64,8 +64,9 @@ TOP_LEVEL_KEY_REGEX = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:(.*)$")
 PLUGIN_MANIFEST_RELPATHS: Dict[str, str] = {
     "claude": ".claude-plugin/plugin.json",
     "cursor": ".cursor-plugin/plugin.json",
-    "copilot": "plugin.json",
+    "copilot": ".plugin/plugin.json",
     "antigravity": ".antigravity-plugin/plugin.json",
+    "grok": "plugin.json",
 }
 
 COMMON_PLUGIN_FIELDS: Tuple[str, ...] = (
@@ -85,7 +86,7 @@ MARKETPLACE_MANIFEST_EXPECTED_NAMES: Dict[str, str] = {
 }
 
 OPENCODE_PACKAGE_RELPATH = "opencode/package.json"
-HOST_NAMES: List[str] = ["claude", "cursor", "copilot", "antigravity"]
+HOST_NAMES: List[str] = ["claude", "cursor", "copilot", "antigravity", "grok"]
 
 
 class FrontmatterError(ValueError):
@@ -1480,6 +1481,32 @@ def _check_host_manifest_rules(
                 }
             )
 
+    grok_data = plugin_manifests.get("grok")
+    if grok_data is not None:
+        rel_label = PLUGIN_MANIFEST_RELPATHS["grok"]
+        if grok_data.get("agents") != "agents/":
+            errors.append(
+                {
+                    "code": "PKG003",
+                    "file": rel_label,
+                    "message": (
+                        "Manifesto Grok deve declarar '\"agents\": \"agents/\"', "
+                        f"obtido {grok_data.get('agents')!r}."
+                    ),
+                }
+            )
+        if grok_data.get("skills") != ["skills/"]:
+            errors.append(
+                {
+                    "code": "PKG003",
+                    "file": rel_label,
+                    "message": (
+                        "Manifesto Grok deve declarar '\"skills\": [\"skills/\"]', "
+                        f"obtido {grok_data.get('skills')!r}."
+                    ),
+                }
+            )
+
 
 def _check_metadata_drift(
     plugin_manifests: Dict[str, Dict[str, Any]],
@@ -1489,7 +1516,7 @@ def _check_metadata_drift(
 ) -> Tuple[str, str]:
     """Valida sincronização de metadados comuns entre todos os manifests (PKG002)."""
     reference_host: Optional[str] = None
-    for candidate in ("claude", "cursor", "copilot", "antigravity"):
+    for candidate in ("claude", "cursor", "copilot", "antigravity", "grok"):
         if candidate in plugin_manifests:
             reference_host = candidate
             break

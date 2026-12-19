@@ -72,8 +72,9 @@ TOP_LEVEL_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:(.*)$")
 PLUGIN_MANIFEST_RELPATHS: Dict[str, str] = {
     "claude": ".claude-plugin/plugin.json",
     "cursor": ".cursor-plugin/plugin.json",
-    "copilot": "plugin.json",
+    "copilot": ".plugin/plugin.json",
     "antigravity": ".antigravity-plugin/plugin.json",
+    "grok": "plugin.json",
 }
 MARKETPLACE_MANIFEST_EXPECTED_NAMES: Dict[str, str] = {
     "marketplace.json": "markv-ai-plugins",
@@ -283,7 +284,7 @@ def _copy_isolated_fixture(tmp_base: Path) -> Tuple[Path, Path]:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
 
-    # 2. Os 4 manifests do plugin
+    # 2. Os manifests do plugin
     for rel_path in PLUGIN_MANIFEST_RELPATHS.values():
         src = PLUGIN_ROOT / rel_path
         dst = plugin_root / rel_path
@@ -773,10 +774,16 @@ class TestAntigravityPackaging(unittest.TestCase):
         self.assertTrue(agy_manifest["displayName"].strip())
 
         copilot_manifest = json.loads(
-            (PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")
+            (PLUGIN_ROOT / ".plugin" / "plugin.json").read_text(encoding="utf-8")
         )
         self.assertEqual(copilot_manifest.get("agents"), "copilot-agents/")
         self.assertEqual(copilot_manifest.get("skills"), ["skills/"])
+
+        grok_manifest = json.loads(
+            (PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(grok_manifest.get("agents"), "agents/")
+        self.assertEqual(grok_manifest.get("skills"), ["skills/"])
 
         # Regras de frontmatter em agents/*.md
         claude_files = sorted((PLUGIN_ROOT / "agents").glob("sdd-*.md"))
@@ -972,7 +979,7 @@ class TestAntigravityPackaging(unittest.TestCase):
             self.assertEqual(check_report.get("status"), "ok")
             self.assertEqual(check_report.get("errors"), [])
             checked = check_report.get("checked", {})
-            self.assertEqual(checked.get("plugin_manifests"), 4)
+            self.assertEqual(checked.get("plugin_manifests"), 5)
             self.assertEqual(checked.get("marketplace_manifests"), 4)
             self.assertIs(checked.get("opencode_package"), True)
             self.assertEqual(checked.get("agent_count"), EXPECTED_AGENT_COUNT)
@@ -1579,7 +1586,7 @@ class TestAntigravityPackaging(unittest.TestCase):
             self.assertEqual(chk_res.get("status"), "ok")
             self.assertEqual(chk_res.get("errors"), [])
             chk_checked = chk_res.get("checked", {})
-            self.assertEqual(chk_checked.get("plugin_manifests"), 4)
+            self.assertEqual(chk_checked.get("plugin_manifests"), 5)
             self.assertEqual(chk_checked.get("marketplace_manifests"), 4)
             self.assertIs(chk_checked.get("opencode_package"), True)
             self.assertEqual(chk_checked.get("agent_count"), EXPECTED_AGENT_COUNT)

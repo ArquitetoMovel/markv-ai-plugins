@@ -263,7 +263,7 @@ class TestModelPlanContracts(unittest.TestCase):
         self.assertEqual(len(list((ROOT / "skills").glob("*/SKILL.md"))), 7)
         self.assertEqual({p.name for p in ROOT.glob(".*-plugin") if p.is_dir()},
                          {".claude-plugin", ".cursor-plugin", ".antigravity-plugin"})
-        for manifest in ("plugin.json", "opencode/package.json"):
+        for manifest in (".plugin/plugin.json", "plugin.json", "opencode/package.json"):
             self.assertTrue((ROOT / manifest).is_file())
         for host in ("codex", "pi"):
             for directory in (host, host + "-agents", "." + host + "-plugin"):
@@ -332,7 +332,7 @@ class TestModelPlanContracts(unittest.TestCase):
         checked = self.packaging("--check")["checked"]
         self.assertEqual(checked["agent_count"], 13)
         self.assertEqual(checked["forbidden_antigravity_tools_found"], 0)
-        self.assertEqual((checked["plugin_manifests"], checked["marketplace_manifests"]), (4, 4))
+        self.assertEqual((checked["plugin_manifests"], checked["marketplace_manifests"]), (5, 4))
         self.assertIs(checked["opencode_package"], True)
         self.assertEqual(len(list(ROOT.glob("skills/*/SKILL.md"))), 7)
         router = plain(read(ROOT / "agents/sdd-builder.md"))

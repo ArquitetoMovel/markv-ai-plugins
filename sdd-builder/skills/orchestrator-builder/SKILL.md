@@ -13,6 +13,42 @@ description: >
 
 Esta skill compõe os contratos existentes do `sdd-builder-plugin` para conduzir um **pipeline contínuo de especificação (`Spec`) e implementação (`Dev`) em um único projeto Git**, usando um **agendador DAG plano (Flat Scheduler)** e um **pool único de workers** sob um único orquestrador na sessão raiz.
 
+## Banner canônico na primeira resposta
+
+Na primeira resposta do chat de cada invocação desta skill, emita o banner canônico em
+blocos Unicode **antes** do Passo 0, do Plano Inicial ou de qualquer bloqueio. A fonte
+canônica é [banner.md](../solution-builder/references/banner.md). Incorpore o bloco
+abaixo, idêntico à referência e ao PRD. Espaços à esquerda fazem parte da silhueta.
+
+```text
+          ▄▄
+         ████
+          ▀▀
+          ██
+    ▄▄▄▄▄▄██▄▄▄▄▄▄
+  ▄████████████████▄
+  ██              ██      ▄█████▄  ██████▄  ██████▄
+████  ████  ████  ████    ██   ▀▀  ██   ██  ██   ██
+████  ████  ████  ████    ▀█████▄  ██   ██  ██   ██
+████              ████    ▄▄   ██  ██   ██  ██   ██
+  ██   ▀▄▄▄▄▄▄▀   ██      ▀█████▀  ██████▀  ██████▀
+  ▀████████████████▀
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+```
+
+- A primeira resposta inclui o banner mesmo quando o Passo 0 redireciona para
+  `solution-builder`, quando `--model-plan` retorna `MP001` ou quando o desfecho
+  imediato é `blocked`.
+- Respostas subsequentes da mesma invocação não repetem o banner.
+- Nova invocação ou nova sessão após rollover emite o banner uma vez.
+- Formato principal: blocos Unicode em cerca `text`. ANSI é opcional e só pode colorir;
+  nunca redesenha a silhueta. É proibido usar raster, emoji ou ASCII como formato
+  principal.
+- Workers (`spec-worker`, `work-unit`, `define_subagent`) e especialistas nunca emitem
+  o banner. A sessão raiz já o emitiu; janelas filhas devolvem resumo sem o desenho.
+- Esta regra é apresentação da primeira resposta e não altera o Passo 0, o DAG, o
+  single-writer nem o isolamento de workers.
+
 ## Escopo, Composição e Distribuição
 
 - **7ª skill compartilhada do `sdd-builder-plugin`:** opera sobre os **13 agentes sincronizados** do plugin, **sem adicionar um 14º agente**, mantendo compatibilidade integral com os 5 hosts: **Claude Code**, **Cursor**, **GitHub Copilot CLI**, **OpenCode 2.2.6** (via `sdd-orchestrator-builder`) e **Antigravity CLI**.
@@ -175,6 +211,7 @@ autoriza descartar overrides nem simular sua aplicação inline.
 Aplique deterministicamente o protocolo de resolução e override de [parallel-execution.md](../feature-builder/references/parallel-execution.md) diante de **qualquer um dos dois modos de incompatibilidade em runtime**:
 - **Modo A — Rejeição explícita no registro (`subagentToolRegistry = incompatível-claude-tools`):** erro retornado pelo host ao instanciar agente pré-declarado com o gatilho literal `unknown component: tool "<Nome>" not found in registry` (ou variante equivalente de ferramenta desconhecida).
 - **Modo B — Ausência silenciosa de ferramentas requeridas pelo papel (`subagentToolRegistry = silent-tool-starvation`):** agente pré-declarado sem `tools:` (ex.: em `antigravity-agents/sdd-*.md`) instanciado sem erro de registro, porém apenas com ferramentas de leitura (`read_file`), sem `write_file`, `edit_file` ou `run_command` exigidos pelo papel — detectado no pré-voo de capacidades ou no primeiro retorno `blocked` por ausência de ferramenta mínima. Nessa situação, aborte imediatamente a tentativa incompleta e recrie o worker com o perfil completo do papel.
+- **Grok Build — recusa por tools Copilot:** `Agent refused to start` / `would start with zero tools` com lista `bash, edit, view`. Classifique `tool-registry-fallback`. Despache worker nativo da sessão (`generalPurpose` / Task) com o pacote `work-unit` ou `spec-worker`. `requeue_opportunity`: `grok plugin update sdd-builder-plugin`. Mantenha também o comando Antigravity `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force` quando o desvio for de bundle.
 
 1. **Com `dynamicSubagentFallback = disponível (define_subagent)` (ou override nativo equivalente do harness):**
    - Acione **imediatamente** `define_subagent` criando workers equivalentes sem colisão de nomes e com `EnableWriteTools` estritamente aderente ao papel e a `readOnlyShellCapability`:
