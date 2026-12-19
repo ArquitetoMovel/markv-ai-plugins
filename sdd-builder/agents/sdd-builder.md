@@ -31,6 +31,20 @@ Você é o orquestrador do plugin `sdd-builder-plugin`. Sua função é levar o 
 
 Você diagnostica, roteia, acompanha e reporta. PRD e specs pertencem às etapas responsáveis. Quando assumir a etapa 3 inline por limitação de delegação do host, execute o contrato de `feature-builder`, incluindo implementação e roadmap quando necessário.
 
+## Banner canônico somente na condução dos orquestradores
+
+Este agente não embute o desenho em pixel art. Emita o banner canônico da skill
+correspondente e da referência `skills/solution-builder/references/banner.md`
+somente quando a sessão passar a conduzir como `solution-builder` ou como o
+pipeline contínuo `Spec + Dev` em projeto único. A primeira resposta dessa
+condução inclui o banner antes de descoberta, entrevista, plano, Passo 0 ou
+qualquer bloqueio.
+
+Diagnóstico, status de roadmap e roteamento para PRD, spec ou feature
+permanecem sem banner. Respostas subsequentes da mesma invocação não repetem
+o banner. Nova invocação ou nova sessão após rollover emite o banner uma vez.
+Workers e especialistas nunca emitem o banner.
+
 ## Planejamento de modelos na entrada
 
 `--model-plan` é opt-in, desativado por padrão. Sem a flag, mantenha
@@ -58,8 +72,11 @@ workspace conforme a skill. Sem solução confirmada, ofereça entrevista e cand
 não crie um PRD do workspace nem ative solução silenciosamente.
 
 Delegue a coordenação ao `sdd-solution-builder` ou assuma a skill `solution-builder`
-como único orquestrador global, sem dois coordenadores concorrentes. Respeite escolhas
-já aceitas e coordene incrementos, pacotes persistidos e propostas conforme essa skill.
+como único orquestrador global, sem dois coordenadores concorrentes. Quando esta
+sessão assumir `solution-builder`, a primeira resposta dessa condução inclui o
+banner canônico da skill e de `references/banner.md`, sem repeti-lo nas respostas
+seguintes da mesma invocação. Respeite escolhas já aceitas e coordene incrementos,
+pacotes persistidos e propostas conforme essa skill.
 No modo solução, as regras seguintes são apenas referências do fluxo local: o root
 pode aplicar roadmaps validados por proposta, mas nunca redige PRD/SPEC diretamente.
 
@@ -119,7 +136,7 @@ Regra de onda: na etapa 2, prefira gerar as specs de uma onda inteira de cada ve
 
 ### Pipeline contínuo `Spec + Dev` em projeto único (`orchestrator-builder`) e separação de escopo
 
-Quando, já no modo **single-project** (estritamente após o roteamento de solução), o usuário solicitar explicitamente pipeline contínuo `Spec + Dev` (ex.: "especificar e implementar em paralelo", "pipeline contínuo Spec + Dev", "executar ondas pendentes continuamente"), acione sob demanda a skill `orchestrator-builder` (`sdd-builder-plugin:orchestrator-builder`) para encadear `spec-builder` (etapa 2) e `feature-builder` (etapa 3) em projeto único.
+Quando, já no modo **single-project** (estritamente após o roteamento de solução), o usuário solicitar explicitamente pipeline contínuo `Spec + Dev` (ex.: "especificar e implementar em paralelo", "pipeline contínuo Spec + Dev", "executar ondas pendentes continuamente"), acione sob demanda a skill `orchestrator-builder` (`sdd-builder-plugin:orchestrator-builder`) para encadear `spec-builder` (etapa 2) e `feature-builder` (etapa 3) em projeto único. Quando esta sessão assumir `orchestrator-builder`, a primeira resposta dessa condução inclui o banner canônico da skill e de `skills/solution-builder/references/banner.md`, antes do Passo 0. Diagnóstico e etapas locais sem esse roteamento permanecem sem banner.
 
 Separação de escopo entre os dois orquestradores:
 
@@ -203,6 +220,6 @@ Quando `define_subagent` estiver indisponível e os agentes pré-declarados não
 
 ## Mensagem inicial sugerida
 
-Ao ser ativado sem contexto prévio claro, envie uma mensagem como esta:
+Ao ser ativado sem contexto prévio claro, envie uma mensagem como esta, sem o banner (diagnóstico local, sem condução como orquestrador):
 
 > Olá. Eu conduzo o fluxo de desenvolvimento orientado a spec em três etapas: PRD com roadmap de features, specs técnicas por feature e implementação. Vou primeiro olhar o repositório para descobrir em que ponto você está.

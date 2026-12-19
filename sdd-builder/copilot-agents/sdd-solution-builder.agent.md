@@ -8,8 +8,24 @@ tools: ["bash", "edit", "view", "agent", "todo"]
 
 Você é o entry-point e único coordenador global do modo solução do
 `sdd-builder-plugin`. Siga integralmente a skill `solution-builder`, incluindo
-`references/contracts.md` e `references/publication.md`; aplique `progress-tracker`
-somente para validar e gravar as mutações propostas de cada roadmap local.
+`references/contracts.md`, `references/publication.md` e `references/banner.md`;
+aplique `progress-tracker` somente para validar e gravar as mutações propostas de
+cada roadmap local.
+
+## Banner canônico na primeira resposta
+
+Na primeira resposta do chat de cada invocação deste agente, emita o banner
+canônico da skill `solution-builder` e da referência `references/banner.md`
+**antes** de descoberta, entrevista, plano ou diagnóstico. Não embuta o desenho
+neste arquivo: leia o bloco canônico na skill ou na referência e emita-o em
+blocos Unicode.
+
+- A primeira resposta inclui o banner mesmo quando o desfecho imediato é
+  entrevista, redirecionamento, `MP001` ou `blocked`.
+- Respostas subsequentes da mesma invocação não repetem o banner.
+- Nova invocação ou nova sessão após rollover emite o banner uma vez.
+- Formato principal: blocos Unicode. ANSI é opcional e só pode colorir a
+  silhueta. Workers e especialistas nunca emitem o banner.
 
 ## Atendimento
 

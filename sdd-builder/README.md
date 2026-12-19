@@ -103,8 +103,9 @@ do manifesto resolvem contra a base do workspace confirmada, inclusive ao partir
 uma réplica. Sem solução selecionada nem pedido multiprojeto, o fluxo local permanece.
 
 Contratos completos: [solution-builder](skills/solution-builder/SKILL.md),
-[formatos persistidos](skills/solution-builder/references/contracts.md) e
-[publicação/retomada](skills/solution-builder/references/publication.md).
+[formatos persistidos](skills/solution-builder/references/contracts.md),
+[publicação/retomada](skills/solution-builder/references/publication.md) e
+[banner canônico](skills/solution-builder/references/banner.md).
 Os [cenários de validação](docs/validation-solution.md) cobrem o fluxo e as falhas esperadas.
 
 ## Pipeline contínuo Spec + Dev em projeto único (`orchestrator-builder`)
@@ -155,6 +156,18 @@ Exemplos:
 | **`solution-builder`** (`sdd-solution-builder`) | **Soluções multiprojeto**, workspace/diretório neutro ou `mode=solution` (**precedência absoluta**). | Projeto líder canônico em `docs/solutions/<id>/`, réplicas verificadas, contratos por revisão (`fornecedor → contrato → consumidor`), locks por `gitRoot` e integração ponta a ponta do incremento. | Sempre que houver dois ou mais repositórios/projetos coordenados, diretório neutro ou manifestos `solution.json` ativos. |
 | **`orchestrator-builder`** (`skills/orchestrator-builder/SKILL.md`) | **Projeto único** (nunca usado em `mode=solution` nem em diretório neutro; exige `scope=local-only` se o projeto integrar uma solução). | Pipeline contínuo `Spec + Dev` com agendador DAG plano, pool único `min(max-workers, workerSlotCap)`, Pattern Discovery preservado (dependências `done` no `HEAD`), worktrees isolados e fechamento incremental. | Quando o PRD já existe em um único repositório e você quer especificar e implementar múltiplas features, ondas ou backlog de forma contínua sem pausar entre ondas de spec e dev. |
 | **Etapas isoladas** (`prd-builder`, `spec-builder` single/batch, `feature-builder` single/Wave Mode) | **Projeto único**, etapa por etapa sob controle explícito do usuário. | Cada etapa executa de forma independente: `prd-builder` gera/atualiza PRD e roadmap; `spec-builder` gera specs em modo single (com entrevista técnica) ou batch por onda; `feature-builder` implementa uma feature ou onda (Wave Mode). | Quando você precisa criar/evoluir o PRD, conduzir entrevista técnica interativa de spec antes de codar, revisar artefatos manualmente entre etapas ou implementar apenas uma feature/onda já especificada. |
+
+## Banner em pixel art dos orquestradores
+
+A identidade visual dos dois orquestradores é um banner canônico em blocos Unicode (`SDD` + ícone robótico), documentado em [banner.md](skills/solution-builder/references/banner.md). O desenho vive na referência e nas skills `solution-builder` e `orchestrator-builder`; os agentes `sdd-solution-builder` e `sdd-builder` instruem a emissão sem copiar o bloco.
+
+**Onde aparece.** Na primeira resposta do chat de cada invocação de `solution-builder` / `sdd-solution-builder` e de `orchestrator-builder` / `sdd-orchestrator-builder`, antes de descoberta, entrevista, plano, Passo 0 ou bloqueio. Quando `sdd-builder` passa a conduzir como um desses dois orquestradores, a primeira resposta dessa condução também inclui o banner.
+
+**Onde não aparece.** `prd-builder`, `spec-builder`, `feature-builder`, `work-unit`, `progress-tracker`, especialistas de stack e de teste, workers (`spec-worker`, `work-unit`, `define_subagent`) e `sdd-builder` em diagnóstico, status de roadmap ou roteamento para PRD, spec ou feature. Respostas seguintes da mesma invocação não repetem o banner; nova invocação ou rollover emite uma vez.
+
+**Formato.** O formato principal é Unicode em fonte monoespaçada, com charset `█ ▀ ▄` e espaço (`▓` permanece permitido para sombreado futuro). ANSI é opcional: se o host renderizar cor, ela só pode colorir a mesma silhueta, nunca redesenhá-la. Host sem ANSI emite o bloco Unicode sem cor. Imagem raster, emoji isolado ou arte ASCII não substituem o formato principal, e nenhum PNG/SVG/GIF é exigido em runtime.
+
+Esta apresentação preserva exatamente **13 agentes sincronizados**, **7 skills compartilhadas** e os **5 empacotamentos físicos** (Claude Code, Cursor / Agent do Grok Build, GitHub Copilot CLI, OpenCode 2.2.6 e Antigravity CLI). A referência `banner.md` entra pela cópia recursiva de `skills/` e não cria 8ª skill, 14º agente nem recurso OpenCode extra.
 
 ## Fluxo de uso
 
@@ -458,8 +471,8 @@ As **7 skills compartilhadas** funcionam de forma unificada nos **5 hosts**:
 
 | Skill | Conteúdo |
 | --- | --- |
-| `solution-builder` | Workspace sem Git, catálogo/líder, artefatos globais replicados, schemas, pacotes isolados, ondas, locks, propostas e retomada. |
-| `orchestrator-builder` | Pipeline contínuo `Spec + Dev` em projeto único com agendador DAG plano (`references/dag-scheduler.md`), pool único `min(max-workers, workerSlotCap)`, preservação do Pattern Discovery, worktrees isolados, fechamento incremental e precedência absoluta de `solution-builder`. |
+| `solution-builder` | Workspace sem Git, catálogo/líder, artefatos globais replicados, schemas, pacotes isolados, ondas, locks, propostas, retomada e banner canônico na primeira resposta (`references/banner.md`). |
+| `orchestrator-builder` | Pipeline contínuo `Spec + Dev` em projeto único com agendador DAG plano (`references/dag-scheduler.md`), pool único `min(max-workers, workerSlotCap)`, preservação do Pattern Discovery, worktrees isolados, fechamento incremental, precedência absoluta de `solution-builder` e o mesmo banner canônico na primeira resposta. |
 | `prd-builder` | PRD de 9 seções, caminhos greenfield e projeto existente, sistema de IDs de feature, ondas de execução, checklist de validação e criação do roadmap. |
 | `spec-builder` | Descoberta de padrões do código em duas camadas, mapeamento PRD para spec, estrutura do `tests.md`, regra de idioma e modo batch por onda. |
 | `feature-builder` | Plano inicial, herança de modelos e overrides opcionais por harness, unidades independentes, concorrência, commits, verificação final e roadmap. |
@@ -504,6 +517,7 @@ sdd-builder/
     ├── solution-builder/
     │   ├── SKILL.md
     │   └── references/
+    │       ├── banner.md
     │       ├── contracts.md
     │       └── publication.md
     ├── orchestrator-builder/
