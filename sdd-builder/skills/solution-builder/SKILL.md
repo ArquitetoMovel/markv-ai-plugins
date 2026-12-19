@@ -17,6 +17,42 @@ antes de qualquer escrita global. Não execute o fluxo de um único projeto no d
 neutro. O workspace não precisa de `.git` nem de `docs/`; apenas os projetos participantes
 precisam de checkout Git validado.
 
+## Banner canônico na primeira resposta
+
+Na primeira resposta do chat de cada invocação desta skill, emita o banner canônico em
+blocos Unicode **antes** de descoberta, entrevista, plano ou diagnóstico. A fonte
+canônica é [banner.md](references/banner.md). Incorpore o bloco abaixo, idêntico à
+referência e ao PRD. Espaços à esquerda fazem parte da silhueta.
+
+```text
+        ▄▄▄▄
+        █▀▀█
+        ▀██▀
+         ██
+   ▄▄▄▄▄▄██▄▄▄▄▄▄          █▀▀▀█  █▀▀▀▄  █▀▀▀▄
+  ████████████████         █      █   █  █   █
+▄████ ▄██▄  ▄██▄ ████▄     ▀▀▀█   █   █  █   █
+█████ █  █  █  █ █████         █  █   █  █   █
+█████ ▀██▀  ▀██▀ █████     █▄▄▄█  █▄▄▄▀  █▄▄▄▀
+▀████    ▄██▄    ████▀
+  ████ █ ██ █ ██ ████
+  ██████████████████
+   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+```
+
+- A primeira resposta inclui o banner mesmo quando o desfecho imediato é entrevista,
+  redirecionamento, `MP001` ou `blocked`.
+- Respostas subsequentes da mesma invocação não repetem o banner.
+- Nova invocação ou nova sessão após rollover emite o banner uma vez.
+- Formato principal: blocos Unicode em cerca `text`. ANSI é opcional e só pode colorir;
+  nunca redesenha a silhueta. É proibido usar raster, emoji ou ASCII como formato
+  principal.
+- Workers (`spec-worker`, `work-unit`, `define_subagent`) e especialistas nunca emitem
+  o banner. A sessão raiz já o emitiu; janelas filhas devolvem resumo sem o desenho.
+- Esta regra é apresentação da primeira resposta e não altera escritor único, portões,
+  isolamento de workers nem os contratos de [contracts.md](references/contracts.md) e
+  [publication.md](references/publication.md).
+
 ## Entrada, descoberta e eleição do líder
 
 1. Aceite descrição livre, caminho do workspace, caminho de um `solution.json`,
