@@ -1,14 +1,16 @@
 """Suíte de testes determinística para empacotamento multi-host e perfis Antigravity do sdd-builder.
 
-Cobre os casos de teste TC01, TC02, TC03, TC04, TC05, TC13 e TC18 da feature F08
-e os casos TC13, TC14 e TC16 da feature F09 (7 skills compartilhadas com
-orchestrator-builder, preservando os 13 agentes) utilizando exclusivamente
-Python 3.9+ stdlib e unittest.
+Cobre os casos de teste TC01, TC02, TC03, TC04, TC05, TC13 e TC18 da feature F08,
+os casos TC13, TC14 e TC16 da feature F09 (7 skills compartilhadas com
+orchestrator-builder, preservando os 13 agentes) e os casos TC09, TC10, TC11 e
+TC16 da feature F10 (`--check-installed`, exportação atômica via staging e
+`--install` composto) utilizando exclusivamente Python 3.9+ stdlib e unittest.
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
@@ -17,7 +19,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from unittest import mock
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 MARKETPLACE_ROOT = PLUGIN_ROOT.parent
@@ -232,6 +236,40 @@ def _sha256_dir_files(directory: Path, pattern: str = "sdd-*.md") -> Dict[str, s
     return hashes
 
 
+def _snapshot_tree_sha256(root_dir: Path) -> Dict[str, str]:
+    """Captura snapshot determinístico {rel_posix: sha256_hex} de todos os arquivos."""
+    snapshot: Dict[str, str] = {}
+    for file_path in sorted(p for p in root_dir.rglob("*") if p.is_file()):
+        rel_posix = file_path.relative_to(root_dir).as_posix()
+        snapshot[rel_posix] = hashlib.sha256(file_path.read_bytes()).hexdigest()
+    return snapshot
+
+
+def _find_temp_packaging_artifacts(parent_dir: Path) -> List[Path]:
+    """Lista diretórios ou arquivos temporários .staging-* / .backup-* residuais."""
+    if not parent_dir.is_dir():
+        return []
+    return sorted(
+        entry
+        for entry in parent_dir.iterdir()
+        if ".staging-" in entry.name or ".backup-" in entry.name
+    )
+
+
+def _load_packaging_module() -> ModuleType:
+    """Carrega scripts/antigravity_packaging.py diretamente do worktree atual."""
+    module_name = "_sdd_antigravity_packaging_under_test"
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    spec = importlib.util.spec_from_file_location(module_name, str(SCRIPT_PATH))
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"Não foi possível carregar o módulo em {SCRIPT_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def _copy_isolated_fixture(tmp_base: Path) -> Tuple[Path, Path]:
     """Cria cópia isolada rápida de plugin_root e marketplace_root sem node_modules/.git."""
     marketplace_root = tmp_base / "marketplace"
@@ -291,7 +329,7 @@ def _run_packaging_cli(
 
 
 class TestAntigravityPackaging(unittest.TestCase):
-    """Testes automatizados de empacotamento, paridade e CLI Antigravity (F08/F09)."""
+    """Testes automatizados de empacotamento, paridade e CLI Antigravity (F08/F09/F10)."""
 
     def _assert_exported_skills_complete(
         self,
@@ -1016,6 +1054,537 @@ class TestAntigravityPackaging(unittest.TestCase):
                     exported_path, canonical_fm
                 )
             self._assert_exported_skills_complete(dest_dir, plugin_root)
+
+    # TC09 (F10) — AC6: auditoria --check-installed (sucesso, drift, tool proibida, destino ausente e flags inválidas)
+    def test_check_installed_validates_integrity_and_detects_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            plugin_root, _ = _copy_isolated_fixture(tmp_path)
+            dest_dir = tmp_path / "installed-antigravity"
+
+            # (1) Exportar bundle e validar --check-installed -> exit 0 e integridade total
+            exp_proc, exp_res = _run_packaging_cli(
+                [
+                    "--export-bundle",
+                    str(dest_dir),
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                ]
+            )
+            self.assertEqual(exp_proc.returncode, 0)
+            self.assertEqual(exp_res.get("status"), "ok")
+
+            ok_proc, ok_report = _run_packaging_cli(
+                [
+                    "--check-installed",
+                    str(dest_dir),
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                ]
+            )
+            self.assertEqual(ok_proc.returncode, 0)
+            self.assertEqual(ok_report.get("status"), "ok")
+            self.assertEqual(ok_report.get("action"), "check-installed")
+            self.assertEqual(ok_report.get("agent_count"), EXPECTED_AGENT_COUNT)
+            self.assertEqual(ok_report.get("skill_count"), len(SHARED_SKILLS))
+            self.assertEqual(ok_report.get("mismatched_files"), 0)
+            self.assertEqual(ok_report.get("forbidden_antigravity_tools_found"), 0)
+            self.assertEqual(ok_report.get("errors"), [])
+            ok_checked = ok_report.get("checked", {})
+            self.assertIs(ok_checked.get("manifest_match"), True)
+            self.assertIs(ok_checked.get("readme_match"), True)
+            self.assertEqual(ok_checked.get("agent_count"), EXPECTED_AGENT_COUNT)
+            self.assertEqual(ok_checked.get("skill_count"), len(SHARED_SKILLS))
+            self.assertEqual(ok_checked.get("mismatched_files"), 0)
+            self.assertEqual(ok_checked.get("forbidden_antigravity_tools_found"), 0)
+
+            # (2a) Drift de versão/conteúdo em plugin.json instalado -> exit 1 e AGY003
+            installed_manifest = dest_dir / "plugin.json"
+            original_manifest_bytes = installed_manifest.read_bytes()
+            try:
+                manifest_payload = json.loads(
+                    original_manifest_bytes.decode("utf-8")
+                )
+                manifest_payload["version"] = f"{manifest_payload['version']}-drift"
+                installed_manifest.write_text(
+                    json.dumps(manifest_payload, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+
+                manifest_proc, manifest_report = _run_packaging_cli(
+                    [
+                        "--check-installed",
+                        str(dest_dir),
+                        "--json",
+                        "--plugin-root",
+                        str(plugin_root),
+                    ]
+                )
+                self.assertEqual(manifest_proc.returncode, 1)
+                self.assertEqual(manifest_report.get("status"), "error")
+                self.assertGreaterEqual(manifest_report.get("mismatched_files", 0), 1)
+                self.assertIs(
+                    manifest_report.get("checked", {}).get("manifest_match"), False
+                )
+                self.assertTrue(
+                    any(
+                        err.get("code") == "AGY003"
+                        and err.get("file") == "plugin.json"
+                        for err in manifest_report.get("errors", [])
+                    ),
+                    f"Esperado AGY003 em plugin.json, obtido: {manifest_report.get('errors')}",
+                )
+            finally:
+                installed_manifest.write_bytes(original_manifest_bytes)
+
+            # (2b) Drift de conteúdo em uma skill instalada -> exit 1 e AGY003
+            installed_skill = dest_dir / "skills" / "feature-builder" / "SKILL.md"
+            self.assertTrue(installed_skill.is_file())
+            original_skill_bytes = installed_skill.read_bytes()
+            try:
+                installed_skill.write_bytes(
+                    original_skill_bytes + b"\n<!-- drift artificial TC09 -->\n"
+                )
+
+                skill_proc, skill_report = _run_packaging_cli(
+                    [
+                        "--check-installed",
+                        str(dest_dir),
+                        "--json",
+                        "--plugin-root",
+                        str(plugin_root),
+                    ]
+                )
+                self.assertEqual(skill_proc.returncode, 1)
+                self.assertEqual(skill_report.get("status"), "error")
+                self.assertGreaterEqual(skill_report.get("mismatched_files", 0), 1)
+                self.assertTrue(
+                    any(
+                        err.get("code") == "AGY003"
+                        and err.get("file") == "skills/feature-builder/SKILL.md"
+                        for err in skill_report.get("errors", [])
+                    ),
+                    f"Esperado AGY003 na skill divergente, obtido: {skill_report.get('errors')}",
+                )
+            finally:
+                installed_skill.write_bytes(original_skill_bytes)
+
+            # (3) Injeção de tools: [Read] em agente instalado -> exit 1 e AGY001
+            installed_agent = dest_dir / "agents" / "sdd-builder.md"
+            original_agent_bytes = installed_agent.read_bytes()
+            try:
+                _inject_frontmatter_lines(installed_agent, ["tools: [Read]"])
+
+                tool_proc, tool_report = _run_packaging_cli(
+                    [
+                        "--check-installed",
+                        str(dest_dir),
+                        "--json",
+                        "--plugin-root",
+                        str(plugin_root),
+                    ]
+                )
+                self.assertEqual(tool_proc.returncode, 1)
+                self.assertEqual(tool_report.get("status"), "error")
+                self.assertGreaterEqual(
+                    tool_report.get("forbidden_antigravity_tools_found", 0), 1
+                )
+                self.assertTrue(
+                    any(
+                        err.get("code") == "AGY001"
+                        and err.get("file") == "agents/sdd-builder.md"
+                        and "Read" in err.get("message", "")
+                        for err in tool_report.get("errors", [])
+                    ),
+                    f"Esperado AGY001 em agents/sdd-builder.md, obtido: {tool_report.get('errors')}",
+                )
+            finally:
+                installed_agent.write_bytes(original_agent_bytes)
+
+            # (4) Diretório inexistente -> exit 2 e AGY002
+            missing_dir = tmp_path / "diretorio-inexistente"
+            missing_proc, missing_report = _run_packaging_cli(
+                [
+                    "--check-installed",
+                    str(missing_dir),
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                ]
+            )
+            self.assertEqual(missing_proc.returncode, 2)
+            self.assertEqual(missing_report.get("status"), "error")
+            missing_codes = [
+                err.get("code") for err in missing_report.get("errors", [])
+            ]
+            self.assertIn("AGY002", missing_codes)
+
+            # (5) Exclusividade mútua inválida de flags CLI -> exit 2 e AGY002
+            for invalid_args in (
+                [
+                    "--check",
+                    "--check-installed",
+                    str(dest_dir),
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                ],
+                [
+                    "--install",
+                    str(dest_dir),
+                    "--export-bundle",
+                    str(dest_dir),
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                ],
+            ):
+                with self.subTest(invalid_cli_flags=invalid_args[:2]):
+                    inv_proc, inv_report = _run_packaging_cli(invalid_args)
+                    self.assertEqual(inv_proc.returncode, 2)
+                    self.assertEqual(inv_report.get("status"), "error")
+                    inv_codes = [
+                        err.get("code") for err in inv_report.get("errors", [])
+                    ]
+                    self.assertIn("AGY002", inv_codes)
+
+    # TC10 (F10) — AC6: atomicidade de --export-bundle --force e preservação do destino em falha
+    def test_export_bundle_force_is_atomic_and_preserves_existing_on_failure(
+        self,
+    ) -> None:
+        packaging = _load_packaging_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            plugin_root, _ = _copy_isolated_fixture(tmp_path)
+            dest_dir = tmp_path / "existing-antigravity-bundle"
+            dest_dir.mkdir(parents=True, exist_ok=True)
+
+            marker_path = dest_dir / "marker.txt"
+            marker_bytes = b"bundle-anterior-intacto-TC10\n"
+            marker_path.write_bytes(marker_bytes)
+
+            existing_plugin_json = dest_dir / "plugin.json"
+            existing_plugin_json_bytes = (
+                json.dumps(
+                    {
+                        "name": "sdd-builder-plugin",
+                        "version": "0.0.1-previous",
+                        "marker": "keep-existing",
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n"
+            ).encode("utf-8")
+            existing_plugin_json.write_bytes(existing_plugin_json_bytes)
+            expected_plugin_json_sha = hashlib.sha256(
+                existing_plugin_json_bytes
+            ).hexdigest()
+            initial_dest_snapshot = _snapshot_tree_sha256(dest_dir)
+
+            # (1) Falha simulada em _validate_staged_bundle levantando PackagingError("AGY003", ...)
+            with mock.patch.object(
+                packaging,
+                "_validate_staged_bundle",
+                side_effect=packaging.PackagingError(
+                    "AGY003",
+                    "Falha simulada na pós-validação do staging",
+                    file="plugin.json",
+                    exit_code=1,
+                ),
+            ):
+                with self.assertRaises(packaging.PackagingError) as exc_ctx:
+                    packaging.export_bundle(plugin_root, dest_dir, force=True)
+
+            self.assertEqual(exc_ctx.exception.code, "AGY003")
+            self.assertEqual(exc_ctx.exception.exit_code, 1)
+            self.assertTrue(marker_path.is_file())
+            self.assertEqual(marker_path.read_bytes(), marker_bytes)
+            self.assertTrue(existing_plugin_json.is_file())
+            self.assertEqual(
+                existing_plugin_json.read_bytes(), existing_plugin_json_bytes
+            )
+            self.assertEqual(
+                hashlib.sha256(existing_plugin_json.read_bytes()).hexdigest(),
+                expected_plugin_json_sha,
+            )
+            self.assertEqual(_snapshot_tree_sha256(dest_dir), initial_dest_snapshot)
+            self.assertEqual(
+                _find_temp_packaging_artifacts(dest_dir.parent),
+                [],
+                "Diretórios temporários de staging/backup não deveriam restar após falha",
+            )
+
+            # (2) Fonte com ferramenta proibida detectada antes da troca -> preserva dest_dir sem resíduos
+            source_agent = plugin_root / "antigravity-agents" / "sdd-builder.md"
+            original_source_agent_bytes = source_agent.read_bytes()
+            try:
+                _inject_frontmatter_lines(source_agent, ["tools: [Read, Bash]"])
+                bad_proc, bad_res = _run_packaging_cli(
+                    [
+                        "--export-bundle",
+                        str(dest_dir),
+                        "--force",
+                        "--json",
+                        "--plugin-root",
+                        str(plugin_root),
+                    ]
+                )
+                self.assertEqual(bad_proc.returncode, 1)
+                self.assertEqual(bad_res.get("status"), "error")
+                bad_codes = [err.get("code") for err in bad_res.get("errors", [])]
+                self.assertIn("AGY001", bad_codes)
+                self.assertTrue(marker_path.is_file())
+                self.assertEqual(marker_path.read_bytes(), marker_bytes)
+                self.assertEqual(
+                    existing_plugin_json.read_bytes(), existing_plugin_json_bytes
+                )
+                self.assertEqual(
+                    _snapshot_tree_sha256(dest_dir), initial_dest_snapshot
+                )
+                self.assertEqual(
+                    _find_temp_packaging_artifacts(dest_dir.parent),
+                    [],
+                    "Resíduos temporários encontrados após falha por AGY001",
+                )
+            finally:
+                source_agent.write_bytes(original_source_agent_bytes)
+
+            # (3) Exportação bem-sucedida com --force substitui atomicamente e sem resíduos temporários
+            ok_proc, ok_res = _run_packaging_cli(
+                [
+                    "--export-bundle",
+                    str(dest_dir),
+                    "--force",
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                ]
+            )
+            self.assertEqual(ok_proc.returncode, 0)
+            self.assertEqual(ok_res.get("status"), "ok")
+            self.assertEqual(ok_res.get("action"), "export-bundle")
+            self.assertEqual(ok_res.get("agent_count"), EXPECTED_AGENT_COUNT)
+            self.assertEqual(ok_res.get("skill_count"), len(SHARED_SKILLS))
+            self.assertEqual(ok_res.get("forbidden_antigravity_tools_found"), 0)
+            self.assertFalse(
+                marker_path.exists(),
+                "Arquivo marcador do bundle anterior não deveria existir após substituição atômica",
+            )
+            self.assertEqual(
+                (dest_dir / "plugin.json").read_bytes(),
+                (plugin_root / ".antigravity-plugin" / "plugin.json").read_bytes(),
+            )
+            self.assertEqual(
+                len(list((dest_dir / "agents").glob("sdd-*.md"))),
+                EXPECTED_AGENT_COUNT,
+            )
+            self._assert_exported_skills_complete(dest_dir, plugin_root)
+            self.assertEqual(
+                _find_temp_packaging_artifacts(dest_dir.parent),
+                [],
+                "Resíduos temporários encontrados após exportação atômica bem-sucedida",
+            )
+
+    # TC11 (F10) — AC6: atalho --install (sync + check + export atômico) em sucesso e aborto seguro
+    def test_install_command_runs_sync_check_and_atomic_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            plugin_root, marketplace_root = _copy_isolated_fixture(tmp_path)
+            dest_dir = tmp_path / "installed-antigravity"
+
+            # (1) Remover propositalmente 1 perfil em antigravity-agents/ e rodar --install
+            removed_profile = plugin_root / "antigravity-agents" / "sdd-builder.md"
+            self.assertTrue(removed_profile.is_file())
+            removed_profile.unlink()
+            self.assertEqual(
+                len(list((plugin_root / "antigravity-agents").glob("sdd-*.md"))),
+                EXPECTED_AGENT_COUNT - 1,
+            )
+
+            inst_proc, inst_res = _run_packaging_cli(
+                [
+                    "--install",
+                    str(dest_dir),
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                    "--marketplace-root",
+                    str(marketplace_root),
+                ]
+            )
+            self.assertEqual(inst_proc.returncode, 0)
+            self.assertEqual(inst_res.get("status"), "ok")
+            self.assertEqual(inst_res.get("action"), "install")
+            self.assertEqual(
+                inst_res.get("steps"),
+                {"sync_agents": "ok", "check": "ok", "export_bundle": "ok"},
+            )
+            self.assertEqual(inst_res.get("agent_count"), EXPECTED_AGENT_COUNT)
+            self.assertEqual(inst_res.get("skill_count"), len(SHARED_SKILLS))
+            self.assertEqual(inst_res.get("forbidden_antigravity_tools_found"), 0)
+            self.assertEqual(inst_res.get("errors"), [])
+            self.assertTrue(
+                removed_profile.is_file(),
+                "Etapa sync_agents de --install deveria restaurar o perfil removido",
+            )
+            self.assertEqual(
+                len(list((plugin_root / "antigravity-agents").glob("sdd-*.md"))),
+                EXPECTED_AGENT_COUNT,
+            )
+            self.assertEqual(_find_temp_packaging_artifacts(dest_dir.parent), [])
+
+            # (2) Confirmar que --check-installed retorna exit 0 e integridade total
+            chk_proc, chk_res = _run_packaging_cli(
+                [
+                    "--check-installed",
+                    str(dest_dir),
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                ]
+            )
+            self.assertEqual(chk_proc.returncode, 0)
+            self.assertEqual(chk_res.get("status"), "ok")
+            self.assertEqual(chk_res.get("agent_count"), EXPECTED_AGENT_COUNT)
+            self.assertEqual(chk_res.get("skill_count"), len(SHARED_SKILLS))
+            self.assertEqual(chk_res.get("mismatched_files"), 0)
+            self.assertEqual(chk_res.get("forbidden_antigravity_tools_found"), 0)
+            self.assertEqual(chk_res.get("errors"), [])
+
+            installed_snapshot_before = _snapshot_tree_sha256(dest_dir)
+
+            # (3) Introduzir drift em copilot-agents/sdd-builder.agent.md -> falha no check (PKG005) sem alterar dest_dir
+            copilot_agent = plugin_root / "copilot-agents" / "sdd-builder.agent.md"
+            copilot_agent.write_bytes(
+                copilot_agent.read_bytes() + b"\nLinha de drift intencional TC11.\n"
+            )
+
+            fail_proc, fail_res = _run_packaging_cli(
+                [
+                    "--install",
+                    str(dest_dir),
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                    "--marketplace-root",
+                    str(marketplace_root),
+                ]
+            )
+            self.assertEqual(fail_proc.returncode, 1)
+            self.assertEqual(fail_res.get("status"), "error")
+            self.assertEqual(fail_res.get("action"), "install")
+            self.assertEqual(
+                fail_res.get("steps"),
+                {"sync_agents": "ok", "check": "error", "export_bundle": "skipped"},
+            )
+            self.assertTrue(
+                any(
+                    err.get("code") == "PKG005"
+                    and err.get("file") == "copilot-agents/sdd-builder.agent.md"
+                    for err in fail_res.get("errors", [])
+                ),
+                f"Esperado PKG005 em copilot-agents/sdd-builder.agent.md, obtido: {fail_res.get('errors')}",
+            )
+            self.assertEqual(
+                _snapshot_tree_sha256(dest_dir),
+                installed_snapshot_before,
+                "Falha no check durante --install não deve alterar o bundle já instalado",
+            )
+            self.assertEqual(_find_temp_packaging_artifacts(dest_dir.parent), [])
+
+            post_chk_proc, post_chk_res = _run_packaging_cli(
+                [
+                    "--check-installed",
+                    str(dest_dir),
+                    "--json",
+                    "--plugin-root",
+                    str(plugin_root),
+                ]
+            )
+            self.assertEqual(post_chk_proc.returncode, 0)
+            self.assertEqual(post_chk_res.get("status"), "ok")
+
+    # TC16 (F10) — AC6/AC7: fluxo CLI E2E sobre repositório real (--install -> --check-installed -> --export-bundle --force -> --check)
+    def test_e2e_cli_install_check_installed_and_check_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dest = Path(tmp) / "sdd-builder-plugin"
+            source_agy_hashes_before = _sha256_dir_files(
+                PLUGIN_ROOT / "antigravity-agents"
+            )
+
+            # (1) --install <tmp_dest> --json sobre o repositório real do worktree
+            inst_proc, inst_res = _run_packaging_cli(
+                ["--install", str(tmp_dest), "--json"]
+            )
+            self.assertEqual(inst_proc.returncode, 0)
+            self.assertEqual(inst_res.get("status"), "ok")
+            self.assertEqual(inst_res.get("action"), "install")
+            self.assertEqual(
+                inst_res.get("steps"),
+                {"sync_agents": "ok", "check": "ok", "export_bundle": "ok"},
+            )
+            self.assertEqual(inst_res.get("agent_count"), EXPECTED_AGENT_COUNT)
+            self.assertEqual(inst_res.get("skill_count"), len(SHARED_SKILLS))
+            self.assertEqual(inst_res.get("forbidden_antigravity_tools_found"), 0)
+            self.assertEqual(inst_res.get("errors"), [])
+            self.assertEqual(_find_temp_packaging_artifacts(tmp_dest.parent), [])
+            self.assertEqual(
+                _sha256_dir_files(PLUGIN_ROOT / "antigravity-agents"),
+                source_agy_hashes_before,
+            )
+
+            # (2) --check-installed <tmp_dest> --json valida integridade do destino
+            audit_proc, audit_res = _run_packaging_cli(
+                ["--check-installed", str(tmp_dest), "--json"]
+            )
+            self.assertEqual(audit_proc.returncode, 0)
+            self.assertEqual(audit_res.get("status"), "ok")
+            self.assertEqual(audit_res.get("action"), "check-installed")
+            self.assertEqual(audit_res.get("agent_count"), EXPECTED_AGENT_COUNT)
+            self.assertEqual(audit_res.get("skill_count"), len(SHARED_SKILLS))
+            self.assertEqual(audit_res.get("mismatched_files"), 0)
+            self.assertEqual(audit_res.get("forbidden_antigravity_tools_found"), 0)
+            self.assertEqual(audit_res.get("errors"), [])
+            audit_checked = audit_res.get("checked", {})
+            self.assertIs(audit_checked.get("manifest_match"), True)
+            self.assertIs(audit_checked.get("readme_match"), True)
+            self._assert_exported_skills_complete(tmp_dest, PLUGIN_ROOT)
+
+            # (3) --export-bundle <tmp_dest> --force --json + reauditoria confirma troca atômica sem resíduos
+            exp_proc, exp_res = _run_packaging_cli(
+                ["--export-bundle", str(tmp_dest), "--force", "--json"]
+            )
+            self.assertEqual(exp_proc.returncode, 0)
+            self.assertEqual(exp_res.get("status"), "ok")
+            self.assertEqual(exp_res.get("action"), "export-bundle")
+            self.assertEqual(exp_res.get("agent_count"), EXPECTED_AGENT_COUNT)
+            self.assertEqual(exp_res.get("skill_count"), len(SHARED_SKILLS))
+            self.assertEqual(exp_res.get("forbidden_antigravity_tools_found"), 0)
+            self.assertEqual(_find_temp_packaging_artifacts(tmp_dest.parent), [])
+
+            reaudit_proc, reaudit_res = _run_packaging_cli(
+                ["--check-installed", str(tmp_dest), "--json"]
+            )
+            self.assertEqual(reaudit_proc.returncode, 0)
+            self.assertEqual(reaudit_res.get("status"), "ok")
+            self.assertEqual(reaudit_res.get("mismatched_files"), 0)
+            self.assertEqual(reaudit_res.get("forbidden_antigravity_tools_found"), 0)
+
+            # (4) --check --json sobre o repositório real do worktree
+            chk_proc, chk_res = _run_packaging_cli(["--check", "--json"])
+            self.assertEqual(chk_proc.returncode, 0)
+            self.assertEqual(chk_res.get("status"), "ok")
+            self.assertEqual(chk_res.get("errors"), [])
+            chk_checked = chk_res.get("checked", {})
+            self.assertEqual(chk_checked.get("plugin_manifests"), 4)
+            self.assertEqual(chk_checked.get("marketplace_manifests"), 4)
+            self.assertIs(chk_checked.get("opencode_package"), True)
+            self.assertEqual(chk_checked.get("agent_count"), EXPECTED_AGENT_COUNT)
+            self.assertEqual(chk_checked.get("forbidden_antigravity_tools_found"), 0)
+            self.assertEqual(_find_temp_packaging_artifacts(tmp_dest.parent), [])
 
 
 if __name__ == "__main__":
