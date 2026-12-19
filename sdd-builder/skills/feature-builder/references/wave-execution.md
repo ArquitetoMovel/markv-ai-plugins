@@ -108,7 +108,7 @@ atualize imediatamente `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` conten
 - **Branch de integração:** <branch> | **HEAD SHA:** <sha>
 - **Folga de contexto:** <XX% livre ou heurística: N unidades>
 - **Harness / Capacidades:** <harness, harnessToolProfile, readOnlyShellCapability, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover, subagentToolRegistry, dynamicSubagentFallback>
-- **Política de modelos:** programação=<origem/solicitado/resolvido>, testes=<origem/solicitado/resolvido>
+- **Política de modelos e reasoning:** `--model-plan`=<ativo|inativo> (`on|off`, fonte=<session|cli-local-config|informative-reference|n/a>) | programação=<model_origin/model_requested/model_resolved/model_effective; reasoning_origin/reasoning_requested/reasoning_resolved/reasoning_effective>, testes=<model_origin/model_requested/model_resolved/model_effective; reasoning_origin/reasoning_requested/reasoning_resolved/reasoning_effective> | papéis configurados (`spec`, `implementation`, `integration`, `test-authoring`, `test-execution`, `diagnostic`): `<papel>`=modelo:`<origem/solicitado/resolvido/efetivo>`, reasoning:`<reasoning_origin/reasoning_requested/reasoning_resolved/reasoning_effective>` (usar `não suportado pelo host` ou `não informado pelo host` quando aplicável)
 
 ## Features e Worktrees
 | Feature | Status Roadmap | Worktree / Branch | Base Commit | Último Commit | Próxima Ação |
@@ -180,6 +180,61 @@ conclusão, falha ou desvio:
     "subagentToolRegistry": "silent-tool-starvation",
     "dynamicSubagentFallback": "disponível (define_subagent)"
   },
+  "model_plan": {
+    "enabled": false,
+    "harness": "Antigravity Agy CLI",
+    "discovery_source": null,
+    "roles": {
+      "spec": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "implementation": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "integration": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-authoring": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-execution": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "diagnostic": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      }
+    }
+  },
   "units": [
     {
       "unit_id": "F04-P1-U1",
@@ -195,6 +250,10 @@ conclusão, falha ou desvio:
       "model_requested": "inherit",
       "model_resolved": "inherit",
       "model_effective": "não informado pelo host",
+      "reasoning_origin": "default",
+      "reasoning_requested": "inherit",
+      "reasoning_resolved": "inherit",
+      "reasoning_effective": "não informado pelo host",
       "context_free_pct": 78,
       "artifact_path": null,
       "status": "completed",
@@ -233,6 +292,23 @@ Valores válidos em `capabilities`:
 - `dynamicSubagentFallback` aceita `disponível (define_subagent)`, `disponível (<primitiva>)`
   ou `indisponível`.
 
+Campos aditivos de modelo e esforço de raciocínio (`--model-plan` e `reasoning_*`, 100% retrocompatíveis):
+- **`model_plan`** (raiz, opcional): objeto `{ enabled, harness, discovery_source, roles }` com
+  `enabled` (`true` quando ativado via `--model-plan`; `false` sem a flag — quando ausente em
+  ledgers legados, equivale a `enabled: false`, `discovery_source: null` e `roles: {}`),
+  `discovery_source` (`session`, `cli-local-config`, `informative-reference` ou `null`) e
+  `roles` cobrindo os 6 papéis canônicos (`spec`, `implementation`, `integration`,
+  `test-authoring`, `test-execution`, `diagnostic`).
+- **`units[].reasoning_origin`**: `default`, `preference` ou `explicit` (quando ausente em
+  ledger legado, equivale a `default`).
+- **`units[].reasoning_requested`**: `inherit` ou nível solicitado (ex.: `Low`, `Medium`,
+  `High`, `XHigh`; quando ausente, equivale a `inherit`).
+- **`units[].reasoning_resolved`**: `inherit`, nível real resolvido no mecanismo do host ou
+  `não suportado pelo host` (quando ausente, equivale a `inherit`).
+- **`units[].reasoning_effective`**: nível efetivamente aplicado pelo host,
+  `não suportado pelo host` ou `não informado pelo host` (quando ausente, equivale a
+  `não informado pelo host`; nunca inferido de texto de prompt).
+
 ### 3.1.1 Extensão Aditiva para Pipeline Contínuo (orchestrator-builder)
 
 Quando o ledger é mantido pelo `orchestrator-builder`, três campos aditivos opcionais e
@@ -268,6 +344,61 @@ Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
     "sessionRollover": "handoff manual",
     "subagentToolRegistry": "incompatível-claude-tools",
     "dynamicSubagentFallback": "disponível (define_subagent)"
+  },
+  "model_plan": {
+    "enabled": true,
+    "harness": "Antigravity Agy CLI",
+    "discovery_source": "session",
+    "roles": {
+      "spec": {
+        "model_origin": "explicit",
+        "model_requested": "Opus 5.5",
+        "model_resolved": "Opus 5.5",
+        "reasoning_origin": "explicit",
+        "reasoning_requested": "High",
+        "reasoning_resolved": "High"
+      },
+      "implementation": {
+        "model_origin": "explicit",
+        "model_requested": "Gemini 4 Neon",
+        "model_resolved": "Gemini 4 Neon",
+        "reasoning_origin": "explicit",
+        "reasoning_requested": "Medium",
+        "reasoning_resolved": "Medium"
+      },
+      "integration": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-authoring": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-execution": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "diagnostic": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      }
+    }
   },
   "feature_states": {
     "F01": {
@@ -311,10 +442,14 @@ Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
       "base_commit": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
       "tested_commit": null,
       "attempt": 1,
-      "model_origin": "default",
-      "model_requested": "inherit",
-      "model_resolved": "inherit",
-      "model_effective": "não informado pelo host",
+      "model_origin": "explicit",
+      "model_requested": "Opus 5.5",
+      "model_resolved": "Opus 5.5",
+      "model_effective": "Opus 5.5",
+      "reasoning_origin": "explicit",
+      "reasoning_requested": "High",
+      "reasoning_resolved": "High",
+      "reasoning_effective": "High",
       "context_free_pct": 82,
       "artifact_path": null,
       "status": "completed",
@@ -332,10 +467,14 @@ Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
       "base_commit": "2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c",
       "tested_commit": null,
       "attempt": 1,
-      "model_origin": "default",
-      "model_requested": "inherit",
-      "model_resolved": "inherit",
+      "model_origin": "explicit",
+      "model_requested": "Gemini 4 Neon",
+      "model_resolved": "Gemini 4 Neon",
       "model_effective": "não informado pelo host",
+      "reasoning_origin": "explicit",
+      "reasoning_requested": "Medium",
+      "reasoning_resolved": "Medium",
+      "reasoning_effective": "não suportado pelo host",
       "context_free_pct": 74,
       "artifact_path": null,
       "status": "running",

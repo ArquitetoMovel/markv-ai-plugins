@@ -26,20 +26,40 @@ globais do host. Valem só para a execução atual, inclusive retries e verifica
 | --- | --- | --- |
 | `execution=parallel` ou `execution=sequential` | `parallel` | Paralelo somente entre unidades elegíveis da mesma fase; sequencial mantém um worker ativo por vez. |
 | `max-workers=N` | `3` | Inteiro positivo. Limita apenas **workers simultaneamente ativos** (slots de concorrência), não o total de workers criados na execução. Teto efetivo: `min(N, workerSlotCap)`. |
-| `implementation-model=inherit` ou `implementation-model=<ID>` | `inherit` | Modelo de programação para unidades de implementação e integração, inclusive correções. |
-| `test-model=inherit` ou `test-model=<ID>` | `inherit` | Modelo dos workers de autoria, execução de testes e diagnóstico, inclusive validações finais. |
+| `--model-plan` | desativado | Flag **opt-in** que ativa o planejamento interativo de modelo e esforço de raciocínio (`reasoning`) por harness antes de iniciar `spec`, editar arquivos ou marcar `in-progress` (conforme [Seleção de modelos](model-selection.md)). **Quando omitida:** 100% do comportamento padrão é preservado (`implementation-model=inherit`, `test-model=inherit`, `reasoning=inherit`, sem perguntas obrigatórias nem bloqueio). |
+| `implementation-model=inherit\|<ID>` | `inherit` | Modelo do grupo de programação (`implementation`, `integration`, e `spec` no `orchestrator-builder` quando `spec-model` não for informado), inclusive correções. |
+| `test-model=inherit\|<ID>` | `inherit` | Modelo do grupo de testes (`test-authoring`, `test-execution` e `diagnostic`), inclusive validações finais. |
+| `all-models=inherit\|<ID>` | `inherit` | Atalho de grupo para aplicar o mesmo modelo a todos os 6 papéis canônicos sem override mais específico. |
+| `implementation-reasoning=inherit\|<nível>` | `inherit` | Esforço de raciocínio (`reasoning`) do grupo de programação (`implementation`, `integration`, e `spec` quando `spec-reasoning` não for informado). |
+| `test-reasoning=inherit\|<nível>` | `inherit` | Esforço de raciocínio (`reasoning`) do grupo de testes (`test-authoring`, `test-execution` e `diagnostic`). |
+| `reasoning=inherit\|<nível>` | `inherit` | Esforço de raciocínio (`reasoning`) de grupo para todos os 6 papéis canônicos sem override mais específico. |
+| `spec-model=inherit\|<ID>` / `spec-reasoning=inherit\|<nível>` | `inherit` | Overrides individuais de modelo e `reasoning` exclusivos do papel `spec` (`spec-worker`). |
+| `integration-model=inherit\|<ID>` / `integration-reasoning=inherit\|<nível>` | `inherit` | Overrides individuais de modelo e `reasoning` exclusivos do papel `integration`. |
+| `test-authoring-model=inherit\|<ID>` / `test-authoring-reasoning=inherit\|<nível>` | `inherit` | Overrides individuais de modelo e `reasoning` exclusivos do papel `test-authoring`. |
+| `test-execution-model=inherit\|<ID>` / `test-execution-reasoning=inherit\|<nível>` | `inherit` | Overrides individuais de modelo e `reasoning` exclusivos do papel `test-execution`. |
+| `diagnostic-model=inherit\|<ID>` / `diagnostic-reasoning=inherit\|<nível>` | `inherit` | Overrides individuais de modelo e `reasoning` exclusivos do papel `diagnostic`. |
 | `worktrees=auto\|on\|off` | `auto` | Em modo onda/multi-feature (projeto único), usa worktrees por feature automaticamente quando disponíveis (`off` desativa e serializa features). |
 | `save-run-report` ou `save-run-report=<caminho>` | desativado | Exportação opt-in (Camada 2) do resumo sanitizado da execução para `docs/sdd-runs/` ou caminho informado. |
 
+**Precedência determinística por papel (do mais específico para o mais genérico):**
+
+1. **Papel individual** explícito na invocação atual (`spec-model`/`spec-reasoning`, `integration-model`/`integration-reasoning`, `test-authoring-model`/`test-authoring-reasoning`, `test-execution-model`/`test-execution-reasoning`, `diagnostic-model`/`diagnostic-reasoning`) → `origin: "explicit"`.
+2. **Grupo** explícito na invocação atual (`implementation-model`, `test-model`, `all-models`, `implementation-reasoning`, `test-reasoning`, `reasoning`) → `origin: "explicit"`.
+3. Escolha confirmada no fluxo interativo `--model-plan` da execução atual → `origin: "explicit"`.
+4. **Preferência já aceita** no escopo da execução/projeto/solução → `origin: "preference"`.
+5. Padrão **`inherit`** para qualquer papel não alterado → `origin: "default"`.
+
+Um override explícito altera **exclusivamente** os papéis do seu escopo; qualquer papel não informado permanece em `inherit` (`origin: "default"`), sem exigir override nos demais papéis. **Nenhum override de papel/grupo nem `--model-plan` altera o modelo ou o esforço de raciocínio do orquestrador principal.**
+
 Aceite equivalentes como `modo paralelo`, `sem paralelismo`, `no máximo 2 agentes`
-e preferências por nome de modelo para um ou ambos os papéis. Resolva nomes/IDs no harness atual conforme [Seleção de modelos](model-selection.md).
+e preferências por nome de modelo ou nível de `reasoning` para qualquer papel ou grupo. Resolva nomes/IDs no harness atual conforme [Seleção de modelos](model-selection.md).
 `max-workers=1` serializa sem eliminar os contextos separados. Restrições explícitas
 de não delegar/paralelizar prevalecem; em sequencial, o teto efetivo de workers é 1.
 
 Opções inválidas/contraditórias de execução mantêm o padrão da opção afetada e são
-registradas em Overrides ignored. Escolhas de **modelo** inválidas ou ambíguas voltam
-à resolução com o usuário, salvo fallback autorizado; não substitua overrides inválidos
-por herança. Um papel sem preferência usa `inherit` normalmente.
+registradas em Overrides ignored. Escolhas de **modelo** ou **`reasoning`** inválidas, incompatíveis ou ambíguas voltam
+à resolução com o usuário, salvo fallback autorizado; **nunca substitua overrides incompatíveis
+por `inherit` em silêncio**. Um papel sem preferência usa `inherit` normalmente.
 
 ## Capacidade do host e seleção efetiva do modelo
 
@@ -48,16 +68,28 @@ harness](model-selection.md): identifique o harness ativo (entre os 6 harnesses 
 suportados) e suas capacidades reais (`harnessToolProfile`, `readOnlyShellCapability`,
 `subagentToolRegistry`, `dynamicSubagentFallback`, `workerSlotCap`, `cleanContextParam`,
 `contextTelemetry` e `sessionRollover`), apresente o plano e aplique
-`inherit` aos papéis sem preferência. Overrides válidos alteram somente o papel informado.
-Consulte catálogo apenas quando necessário. Prossiga sem confirmação; somente uma
+`inherit` aos papéis sem preferência. Overrides válidos alteram somente o papel ou grupo informado.
+Sem `--model-plan`, consulte catálogo apenas quando necessário e prossiga sem confirmação nem perguntas obrigatórias; somente uma
 incompatibilidade sem fallback autorizado bloqueia implementação e `in-progress`.
 
-Aplique `implementation-model` em `implementation`/`integration` e `test-model` em
-`test-authoring`/`test-execution`, com a ferramenta nativa de delegação e seu mecanismo
-real de seleção. Perfis herdam o modelo; não há modelo de provedor fixo em agente algum.
+Aplique o par `(modelo, reasoning)` resolvido para cada um dos 6 papéis canônicos (`spec`,
+`implementation`, `integration`, `test-authoring`, `test-execution` e `diagnostic`) usando a
+ferramenta nativa de delegação e seu **mecanismo real** de seleção (parâmetro por chamada ou
+perfil real validado). Perfis herdam o modelo; não há modelo de provedor fixo em agente algum.
 Origem (`default`, `preference` ou `explicit`), solicitado, resolvido e efetivo são
-registrados separadamente. Um modelo
-indisponível exige alternativa aceita, salvo fallback já autorizado pelo usuário.
+registrados separadamente tanto para modelo (`model_origin`, `model_requested`, `model_resolved`,
+`model_effective`) quanto para esforço de raciocínio (`reasoning_origin`, `reasoning_requested`,
+`reasoning_resolved`, `reasoning_effective`).
+
+**Validação estrita contra o mecanismo real do harness e códigos de bloqueio (`MP001`–`MP005`):**
+
+- **Zero simulação textual:** é **terminantemente proibido** simular troca de modelo ou controle de esforço de raciocínio (`reasoning`) escrevendo instruções no texto do prompt do worker. Somente o mecanismo nativo real do harness comprova aplicação.
+- **Proibição de substituição silenciosa:** diante de qualquer modelo ou `reasoning` incompatível com o mecanismo real do host, **nunca** substitua silenciosamente por `inherit`, por timeout nem por opção preselecionada; um valor indisponível exige alternativa aceita, salvo fallback já autorizado pelo usuário.
+- **`MP001` — `--model-plan` em execução não interativa / CI / batch / headless:** retorne **bloqueio imediato e claro**, sem entrar em espera indefinida, sem criar/editar arquivos e sem mutar `docs/prd_map_progress.json` (`status` ou `specPath`). Liste o harness detectado, as opções descobertas (com a fonte de descoberta, quando disponíveis) e exemplos prontos de overrides explícitos por papel/grupo (`implementation-model`, `test-model`, `spec-model`, `integration-model`, `test-authoring-model`, `test-execution-model`, `diagnostic-model`, `reasoning`, `implementation-reasoning`, `test-reasoning`, `*-reasoning`) para reexecução não interativa.
+- **`MP002` — Modelo incompatível com o mecanismo real do harness:** bloqueie imediatamente o despacho afetado (sem editar arquivos nem marcar `in-progress`), informando o papel afetado, o valor solicitado (`model_requested`), o motivo objetivo da incompatibilidade e as alternativas reais suportadas pelo harness.
+- **`MP003` — Nível de `reasoning` incompatível com o catálogo/mecanismo real do harness:** bloqueie imediatamente o despacho afetado (sem editar arquivos nem marcar `in-progress`), informando o papel afetado, o nível solicitado (`reasoning_requested`), o motivo objetivo da incompatibilidade e os níveis reais suportados pelo harness (zero simulação textual).
+- **`MP004` — Harness sem controle nativo de `reasoning` por chamada/perfil:** informe explicitamente a limitação no planejamento, registre `reasoning_effective: "não suportado pelo host"` e, quando o usuário tiver solicitado um nível explícito de `reasoning` diferente de `inherit`, bloqueie o despacho afetado até confirmação explícita de prosseguir sem controle nativo de `reasoning` ou ajuste para `inherit`.
+- **`MP005` — Catálogo exclusivamente informativo (Níveis 1 e 2 indisponíveis):** exiba a matriz de referência marcada explicitamente como informativa (sem presumir acesso da conta) e bloqueie qualquer override explícito não verificável contra o mecanismo real do harness até confirmação ou ajuste pelo usuário.
 
 Se `sdd-builder` já estiver coordenando a sessão e o host impedir delegação aninhada,
 ele aplica `feature-builder` na sessão atual e despacha os workers diretamente. Há um
@@ -184,9 +216,13 @@ Cada unidade recebe um **Pacote Autocontido de Unidade (Self-Contained Unit Pack
 - Trechos relevantes de spec/plano, IDs `TC`/`AC`, convenções locais, comandos com `cwd`,
   timeout explícito (para testes/UI/builds), diretório de saída para logs/artefatos e
   critério de término. Encaminhe apenas o contexto necessário, sem histórico do chat.
-- Estado `pending`, `running`, `completed`, `blocked` ou `failed`, `worker_id`, origem,
-  modelo solicitado/resolvido/efetivo, `context_free_pct`, tentativas, `artifact_path`,
-  `tested_commit` e retorno compacto.
+- Estado `pending`, `running`, `completed`, `blocked` ou `failed`, `worker_id`, campos de
+  modelo (`model_origin`, `model_requested`, `model_resolved`, `model_effective`) e campos
+  de esforço de raciocínio (`reasoning_origin`, `reasoning_requested`, `reasoning_resolved`,
+  `reasoning_effective` — aceitando `não suportado pelo host` ou `não informado pelo host`
+  quando aplicável), `context_free_pct`, tentativas, `artifact_path`, `tested_commit` e
+  retorno compacto. O worker recebe esses valores já resolvidos pelo orquestrador e é
+  proibido de alterar ou simular seu próprio modelo ou nível de `reasoning` no prompt.
 
 Separe implementação e testes. `implementation` e `integration` vão ao especialista da
 tecnologia; `test-authoring`, `test-execution` e `diagnostic` vão ao `sdd-test-specialist`
