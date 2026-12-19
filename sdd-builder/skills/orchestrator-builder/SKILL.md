@@ -13,6 +13,42 @@ description: >
 
 Esta skill compõe os contratos existentes do `sdd-builder-plugin` para conduzir um **pipeline contínuo de especificação (`Spec`) e implementação (`Dev`) em um único projeto Git**, usando um **agendador DAG plano (Flat Scheduler)** e um **pool único de workers** sob um único orquestrador na sessão raiz.
 
+## Banner canônico na primeira resposta
+
+Na primeira resposta do chat de cada invocação desta skill, emita o banner canônico em
+blocos Unicode **antes** do Passo 0, do Plano Inicial ou de qualquer bloqueio. A fonte
+canônica é [banner.md](../solution-builder/references/banner.md). Incorpore o bloco
+abaixo, idêntico à referência e ao PRD. Espaços à esquerda fazem parte da silhueta.
+
+```text
+        ▄▄▄▄
+        █▀▀█
+        ▀██▀
+         ██
+   ▄▄▄▄▄▄██▄▄▄▄▄▄          █▀▀▀█  █▀▀▀▄  █▀▀▀▄
+  ████████████████         █      █   █  █   █
+▄████ ▄██▄  ▄██▄ ████▄     ▀▀▀█   █   █  █   █
+█████ █  █  █  █ █████         █  █   █  █   █
+█████ ▀██▀  ▀██▀ █████     █▄▄▄█  █▄▄▄▀  █▄▄▄▀
+▀████    ▄██▄    ████▀
+  ████ █ ██ █ ██ ████
+  ██████████████████
+   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+```
+
+- A primeira resposta inclui o banner mesmo quando o Passo 0 redireciona para
+  `solution-builder`, quando `--model-plan` retorna `MP001` ou quando o desfecho
+  imediato é `blocked`.
+- Respostas subsequentes da mesma invocação não repetem o banner.
+- Nova invocação ou nova sessão após rollover emite o banner uma vez.
+- Formato principal: blocos Unicode em cerca `text`. ANSI é opcional e só pode colorir;
+  nunca redesenha a silhueta. É proibido usar raster, emoji ou ASCII como formato
+  principal.
+- Workers (`spec-worker`, `work-unit`, `define_subagent`) e especialistas nunca emitem
+  o banner. A sessão raiz já o emitiu; janelas filhas devolvem resumo sem o desenho.
+- Esta regra é apresentação da primeira resposta e não altera o Passo 0, o DAG, o
+  single-writer nem o isolamento de workers.
+
 ## Escopo, Composição e Distribuição
 
 - **7ª skill compartilhada do `sdd-builder-plugin`:** opera sobre os **13 agentes sincronizados** do plugin, **sem adicionar um 14º agente**, mantendo compatibilidade integral com os 5 hosts: **Claude Code**, **Cursor**, **GitHub Copilot CLI**, **OpenCode 2.2.6** (via `sdd-orchestrator-builder`) e **Antigravity CLI**.
