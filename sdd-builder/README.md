@@ -1,10 +1,10 @@
 # sdd-builder-plugin
 
-Plugin de desenvolvimento orientado a spec (SDD), com fluxo de implementação independente do provedor de LLM. A escolha de modelos se adapta ao harness da sessão: **Codex**, **Claude Code**, **Cursor**, **Antigravity**, **Copilot** ou outro ambiente que carregue as skills e forneça as ferramentas necessárias. O plugin oferece empacotamento e suporte a **5 hosts**: **Claude Code**, **Cursor**, **GitHub Copilot CLI**, **OpenCode 2.2.6** e **Antigravity CLI**. Os manifests de distribuição atendem Claude Code, Cursor, GitHub Copilot CLI e Antigravity CLI (com perfis dedicados em `antigravity-agents/` e utilitário determinístico de sincronização/exportação), enquanto a adaptação [OpenCode 2.2.6](opencode/README.md) inclui pacote TypeScript, instalador por projeto e distribuição npm preparada.
+Plugin de desenvolvimento orientado a spec (SDD), com fluxo de implementação independente do provedor de LLM. A escolha de modelos e o perfil de ferramentas se adaptam em runtime aos **6 harnesses executores** suportados — **Antigravity Agy CLI**, **Codex**, **Claude Code**, **OpenCode 2.2.6**, **Pi** e **Agent do Grok Build (antigo Cursor)** — sobre os **5 empacotamentos físicos existentes** (**Claude Code**, **Cursor / Agent do Grok Build**, **GitHub Copilot CLI**, **OpenCode 2.2.6** e **Antigravity CLI**) e exatamente **13 agentes sincronizados** (sem 14º agente nem diretórios físicos extras para Codex ou Pi). Os manifests de distribuição atendem Claude Code, Cursor, GitHub Copilot CLI e Antigravity CLI (com perfis dedicados em `antigravity-agents/` e utilitário determinístico de sincronização, instalação atômica e auditoria), enquanto a adaptação [OpenCode 2.2.6](opencode/README.md) inclui pacote TypeScript, instalador por projeto e distribuição npm preparada.
 
 Ele conduz o produto do zero até as features implementadas em três etapas encadeadas: PRD com roadmap, specs técnicas por feature e implementação por unidades independentes, com especialistas por tecnologia, herança de modelos por padrão e overrides opcionais para programação e testes por harness. O roadmap `docs/prd_map_progress.json` é a fonte única de verdade sobre o progresso e amarra as três etapas.
 
-Na versão **1.7.0**, o plugin passa a suportar **Antigravity CLI** como 5º host (com `.antigravity-plugin/plugin.json`, perfis dedicados em `antigravity-agents/` livres de ferramentas Claude Code e o utilitário determinístico `scripts/antigravity_packaging.py`), formaliza o protocolo oficial de fallback via `define_subagent` (`subagentToolRegistry` / `dynamicSubagentFallback` / `tool-registry-fallback`), endurece a validação Apple/Xcode (`-derivedDataPath` compartilhado e pré-checagem macOS `LocalAuthentication` no Passo 4.2) e inclui a **7ª skill compartilhada**, `orchestrator-builder` (`skills/orchestrator-builder/SKILL.md` e `skills/orchestrator-builder/references/dag-scheduler.md`), que compõe um **pipeline contínuo `Spec + Dev` em projeto único** via agendador DAG plano e pool único de workers, preservando exatamente os **13 agentes sincronizados** (sem 14º agente) nos **5 hosts** (Claude Code, Cursor, GitHub Copilot CLI, OpenCode 2.2.6 via `sdd-orchestrator-builder` e Antigravity CLI) e respeitando precedência absoluta de `solution-builder`.
+Na versão **1.7.0**, o plugin passa a suportar **Antigravity CLI** como 5º empacotamento físico (com `.antigravity-plugin/plugin.json`, perfis dedicados em `antigravity-agents/` livres de ferramentas Claude Code e o utilitário determinístico `scripts/antigravity_packaging.py` com `--install`, `--check-installed` e exportação atômica via staging temporário + pós-validação), formaliza a camada de adaptação e override em runtime para os **6 harnesses executores** (`harnessToolProfile`, `readOnlyShellCapability`, cobertura dos modos A e B de incompatibilidade — `incompatível-claude-tools` e `silent-tool-starvation` —, tabela de workers dinâmicos sem colisão em `define_subagent`, auditoria pré/pós-unidade do working tree sob `acoplado-a-write-tools` e taxonomia separando `tool-registry-fallback` de `readonly-shell-elevation` com `unit_id` e `actionability`), endurece a validação Apple/Xcode (`-derivedDataPath` compartilhado e pré-checagem macOS `LocalAuthentication` no Passo 4.2) e inclui a **7ª skill compartilhada**, `orchestrator-builder` (`skills/orchestrator-builder/SKILL.md` e `skills/orchestrator-builder/references/dag-scheduler.md`), que compõe um **pipeline contínuo `Spec + Dev` em projeto único** via agendador DAG plano e pool único de workers, preservando exatamente os **13 agentes sincronizados** (sem 14º agente nem diretórios físicos extras para Codex ou Pi) nos **5 empacotamentos físicos** (Claude Code, Cursor / Agent do Grok Build, GitHub Copilot CLI, OpenCode 2.2.6 via `sdd-orchestrator-builder` e Antigravity CLI) e respeitando precedência absoluta de `solution-builder`.
 
 Na versão **1.6.0**, o fluxo foi endurecido para execuções longas e por ondas: janelas limpas obrigatórias com reciclagem efêmera de slots por unidade, fronteira de orquestrador enxuto (delegando integrações compartilhadas, builds, testes e diagnósticos com retorno limitado), guardrails de contexto (checkpoint em ≤30% e rollover em ≤20%), modo de execução por ondas em projeto único com worktrees automáticos (`worktrees=auto`) e fechamento incremental, registro vivo de desvios de orquestração com histórico em duas camadas (Camada 1 local em `<git-common-dir>/sdd-runs/<run-id>/` e Camada 2 sanitizada opt-in com `save-run-report`), delegação pré-implementação (revisão de PRD e lacunas de spec) com teto de concorrência em lote no `spec-builder`, pré-checagem de ambiente no Passo 4.2, timeouts explícitos e reconciliação de bundles de teste pelo mesmo SHA final.
 
@@ -174,7 +174,7 @@ Os documentos saem no **mesmo idioma do PRD**, lido do campo `lang` do roadmap. 
 
 ### Etapa 3: implementação (`sdd-feature-builder` e especialistas)
 
-Apresenta o plano (incluindo capacidades detectadas do host: `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry` e `dynamicSubagentFallback`) e inicia com os modelos herdados do host, sem exigir escolha ou confirmação de modelos. Overrides opcionais alteram somente o papel informado. Executa a pré-checagem de ambiente (Passo 4.2), implementa a feature fase a fase — ou múltiplas features/ondas em projeto único via Wave Mode (`worktrees=auto`, barreira de integração e fechamento incremental) — com um commit por fase e atualiza o roadmap ao convergir.
+Apresenta o plano (incluindo as 8 capacidades detectadas do host: `harnessToolProfile`, `readOnlyShellCapability`, `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry` e `dynamicSubagentFallback`) e inicia com os modelos herdados do host, sem exigir escolha ou confirmação de modelos. Overrides opcionais alteram somente o papel informado. Executa a pré-checagem de ambiente (Passo 4.2), implementa a feature fase a fase — ou múltiplas features/ondas em projeto único via Wave Mode (`worktrees=auto`, barreira de integração e fechamento incremental) — com um commit por fase e atualiza o roadmap ao convergir.
 
 O agente detecta a stack e despacha o especialista correspondente:
 
@@ -280,15 +280,46 @@ economia sem medição de custo total, tempo, retrabalho e qualidade. Roteamento
 entre modelos exige política previamente aceita no escopo, com limites e fallbacks.
 O contrato completo está em [Modelos por harness](skills/feature-builder/references/model-selection.md).
 
-### Protocolo oficial de fallback `define_subagent`
+### Adaptação por harness executor e protocolo oficial de fallback `define_subagent`
 
-Para hosts com registro próprio de ferramentas (como o **Antigravity CLI**), o orquestrador detecta e registra as capacidades `subagentToolRegistry` e `dynamicSubagentFallback` no **Plano Inicial**, no `ledger.json`, no `checkpoint.md` e no **Relatório Final**:
+A camada de adaptação em runtime cobre explicitamente **6 harnesses executores** operando sobre os **5 empacotamentos físicos existentes** e exatamente **13 agentes sincronizados** — sem criar um 14º agente nem diretórios físicos extras para **Codex** ou **Pi** (o 5º empacotamento físico, **GitHub Copilot CLI** via `plugin.json` + `copilot-agents/sdd-*.agent.md`, permanece integralmente preservado e validado):
 
-- **Acionamento por erro de registro**: se o despacho de um subagente pré-definido falhar com `unknown component: tool ... not found in registry`, o orquestrador **não degrada para execução inline** quando `define_subagent` estiver disponível. Em vez disso, define dinamicamente o especialista na sessão usando o mesmo contrato `work-unit`, preservando `model: inherit`, janela limpa sem fork, teto de concorrência `min(max-workers, workerSlotCap)` e o escopo de `EnableWriteTools` por papel (`true` para implementação, integração e autoria de testes; `false` para diagnóstico e revisões somente leitura).
-- **Rastreabilidade do desvio**: cada acionamento desse mecanismo é registrado como `tool-registry-fallback` na seção **Desvios de Orquestração** (Camada 1 local e Relatório Final).
-- **Quando `define_subagent` estiver indisponível**:
-  - Em **single-project**, aplica-se degradação controlada explícita (registrada nos desvios), mantendo a separação lógica por unidade e a validação final vinculada ao SHA.
-  - Em **`mode=solution`**, a execução inline nunca simula isolamento: o orquestrador marca o despacho como `blocked` e entrega um handoff estruturado para execução em nova sessão isolada.
+| Harness Executor | Empacotamento Físico Utilizado | `harnessToolProfile` | `readOnlyShellCapability` Padrão |
+| --- | --- | --- | --- |
+| **Antigravity Agy CLI** | `.antigravity-plugin/plugin.json` + `antigravity-agents/` (bundle exportado) | `antigravity-agy-cli` | `acoplado-a-write-tools` (ou `desacoplado` se suportado pelo host) |
+| **Codex** | Fontes canônicas (`agents/` + `skills/`) — sem diretório físico dedicado | `codex-native` | `desacoplado` (fallback para `acoplado-a-write-tools` se acoplado) |
+| **Claude Code** | `.claude-plugin/plugin.json` + `agents/` + `skills/` | `claude-code-native` | `desacoplado` |
+| **OpenCode 2.2.6** | Pacote `sdd-builder/opencode/` (`opencode-sdd-builder`) | `opencode-adapter` | `desacoplado` |
+| **Pi** | Fontes canônicas (`agents/` + `skills/`) — sem diretório físico dedicado | `pi-native` | Detectado em runtime (`desacoplado` \| `acoplado-a-write-tools` \| `indisponível`) |
+| **Agent do Grok Build (antigo Cursor)** | `.cursor-plugin/plugin.json` + `agents/` + `skills/` | `grok-build-cursor-native` | `desacoplado` (ou `acoplado-a-write-tools` conforme política da sessão) |
+
+O orquestrador detecta e registra `harnessToolProfile`, `readOnlyShellCapability` (`desacoplado` | `acoplado-a-write-tools` | `indisponível`), `subagentToolRegistry` (`nativo-compatível` | `incompatível-claude-tools` | `silent-tool-starvation` | `não-aplicável`) e `dynamicSubagentFallback` no **Plano Inicial**, no `ledger.json`, no `checkpoint.md` e no **Relatório Final**:
+
+- **Cobertura de ambos os modos de incompatibilidade em runtime**:
+  - **Modo A (`incompatível-claude-tools`)**: o despacho de um subagente pré-definido falha explicitamente com `unknown component: tool "<Nome>" not found in registry` (ou variante `unknown component: tool ... not found in registry`).
+  - **Modo B (`silent-tool-starvation`)**: o agente pré-definido é instanciado sem erro de registro, porém sem as ferramentas mínimas exigidas pelo papel (por exemplo, perfil sem campo `tools:` instanciado no Antigravity CLI apenas com `read_file`, sem `write_file`/`edit_file`/`run_command`).
+  - Em ambos os modos, quando `define_subagent` (ou override nativo equivalente) estiver disponível, o orquestrador **não degrada para execução inline**: aborta a tentativa incompleta e instancia o worker dinâmico específico do papel abaixo, preservando `model: inherit`, janela limpa sem fork e teto `min(max-workers, workerSlotCap)`.
+
+#### Workers dinâmicos sem colisão (`define_subagent`)
+
+| Categoria | Papel / Etapa | Worker Dinâmico | `write_files` | `EnableWriteTools` |
+| --- | --- | --- | --- | --- |
+| **Escritor** | Etapa 2 Batch / Pipeline (`spec-worker`) | `spec-builder-worker` | `docs/<ID>-<kebab>/{spec,plan,tests}.md` | `true` |
+| **Escritor** | Implementação / Integração por Stack (`implementation` / `integration`) | `<stack>-specialist-worker` | Lista concreta de arquivos da unidade | `true` |
+| **Escritor** | Autoria de Testes (`test-authoring`) | `test-author-worker` | Lista concreta de arquivos de teste | `true` |
+| **Leitura Pura** | Revisão Pré-Voo (PRD / Spec Gap Analysis) | `prd-reviewer-worker` | `[]` | `false` |
+| **Leitura Pura** | Diagnóstico somente leitura (`diagnostic` sem shell) | `diagnostic-readonly-worker` | `[]` | `false` |
+| **Execução Shell Imutável** | Execução de Testes (`test-execution`) | `test-runner-worker` | `[]` | `false` se `desacoplado`; `true` se `acoplado-a-write-tools` (+ auditoria pré/pós) |
+| **Execução Shell Imutável** | Diagnóstico com comandos CLI (`diagnostic` shell / Passo 4.2) | `diagnostic-shell-worker` | `[]` | `false` se `desacoplado`; `true` se `acoplado-a-write-tools` (+ auditoria pré/pós) |
+
+- **Auditoria pré/pós-unidade do working tree (`readOnlyShellCapability = acoplado-a-write-tools`)**: obrigatória em 100% das unidades `write_files: []` executadas com `EnableWriteTools: true` (`test-runner-worker` e `diagnostic-shell-worker`). Antes e depois da unidade, o orquestrador captura `git status --porcelain=v1` + checksum/stat do working tree (logs/bundles ficam fora do working tree, em `<git-common-dir>/sdd-runs/<run-id>/artifacts/`). Qualquer arquivo criado, modificado ou removido no working tree **invalida imediatamente a unidade como `failed`**, registra os caminhos violadores no `ledger.json` e **bloqueia a aprovação da fase** (sem `git reset --hard` cego).
+- **Taxonomia de Desvios de Orquestração (`unit_id` e `actionability`)**: todo desvio na Camada 1 (`ledger.json`, `checkpoint.md`) e no Relatório Final exige `unit_id` e `actionability` (`user-action` | `harness-limitation`), separando formalmente:
+  - `tool-registry-fallback`: acionado diante de Modo A ou Modo B; quando corrigível pela atualização do bundle Antigravity, usa `actionability: user-action` e o comando completo em `requeue_opportunity`:
+    `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`
+  - `readonly-shell-elevation`: acionado quando `readOnlyShellCapability = acoplado-a-write-tools` exige `EnableWriteTools: true` em `test-runner-worker` ou `diagnostic-shell-worker` sob `write_files: []`, registrado com `actionability: harness-limitation`.
+- **Quando `define_subagent` ou `readOnlyShellCapability` estiver indisponível**:
+  - Em **single-project**, aplica-se degradação controlada explícita (registrada nos Desvios de Orquestração com `unit_id` e `actionability`), mantendo a separação lógica por unidade e a validação final vinculada ao SHA.
+  - Em **`mode=solution`**, a execução inline nunca simula isolamento: o orquestrador interrompe imediatamente, marca o despacho como `blocked` e entrega um handoff estruturado para execução em nova sessão isolada.
 
 ### Salvaguardas Apple/Xcode
 
@@ -320,7 +351,7 @@ Escrita concorrente é evitada por contrato, não por sorte: cada etapa tem um �
 
 ## Agentes
 
-O plugin mantém exatamente **13 agentes sincronizados** nos **5 hosts** (Claude Code, Cursor, GitHub Copilot CLI, OpenCode 2.2.6 e Antigravity CLI), **sem adicionar um 14º agente**. O pipeline contínuo `orchestrator-builder` é entregue como a 7ª skill compartilhada operando sobre esses 13 agentes (com invocação direta via `/sdd-builder-plugin:orchestrator-builder`, roteamento sob demanda pelo `sdd-builder` e exposição via `sdd-orchestrator-builder` no OpenCode 2.2.6).
+O plugin mantém exatamente **13 agentes sincronizados** nos **5 empacotamentos físicos** (Claude Code, Cursor / Agent do Grok Build, GitHub Copilot CLI, OpenCode 2.2.6 e Antigravity CLI) — atendendo em runtime os **6 harnesses executores** (`Antigravity Agy CLI`, `Codex`, `Claude Code`, `OpenCode 2.2.6`, `Pi`, `Agent do Grok Build / antigo Cursor`), **sem adicionar um 14º agente nem diretórios físicos extras para Codex ou Pi**. O pipeline contínuo `orchestrator-builder` é entregue como a 7ª skill compartilhada operando sobre esses 13 agentes (com invocação direta via `/sdd-builder-plugin:orchestrator-builder`, roteamento sob demanda pelo `sdd-builder` e exposição via `sdd-orchestrator-builder` no OpenCode 2.2.6).
 
 | Agente | Papel |
 | --- | --- |
@@ -378,10 +409,12 @@ sdd-builder/
 ├── antigravity-agents/                # 13 perfis Antigravity sem campo tools: Claude Code (gerados deterministicamente)
 ├── opencode/                          # Adaptador TypeScript e instalador para OpenCode 2.2.6
 ├── scripts/
-│   └── antigravity_packaging.py       # Sincronização, exportação de bundle e validação multi-host
+│   └── antigravity_packaging.py       # Sincronização, instalação/exportação atômica, auditoria instalada e validação multi-host
 ├── tests/
-│   ├── test_packaging.py              # Testes determinísticos de empacotamento e exportação Antigravity
-│   └── test_contracts.py              # Testes de contratos multi-host, fallback e salvaguardas
+│   ├── test_packaging.py              # Testes determinísticos de empacotamento, --install, --check-installed e atomicidade
+│   ├── test_contracts.py              # Testes de contratos multi-host, fallback e salvaguardas Apple/Xcode
+│   ├── test_orchestrator_contracts.py # Testes contratuais do pipeline contínuo orchestrator-builder
+│   └── test_harness_adaptation.py     # Testes contratuais dos 6 harnesses, Modo A/B, workers sem colisão e auditoria shell
 ├── docs/validation-solution.md        # Cenários de validação multiprojeto
 └── skills/                            # 7 skills compartilhadas entre os 5 hosts
     ├── solution-builder/
@@ -450,30 +483,45 @@ provedores LLM são etapas separadas.
 
 Os 13 perfis em `antigravity-agents/` são gerados deterministicamente a partir de `agents/`, preservando o corpo Markdown byte-a-byte e removendo o campo `tools:` do Claude Code (evitando falhas de registro de ferramentas no host).
 
-1. **Manutenção após alterar agentes canônicos em `agents/`**:
+1. **Instalação completa em passo único (`--install`)** — atalho composto que executa em sequência `sync` + `check` + exportação atômica para `~/.gemini/config/plugins/sdd-builder-plugin` (ou `[dest_dir]` informado; aceita `--json` e aborta com exit `1` sem alterar a instalação anterior caso `--check` falhe):
+
+```bash
+python3 sdd-builder/scripts/antigravity_packaging.py --install
+```
+
+2. **Manutenção após alterar agentes canônicos em `agents/`**:
 
 ```bash
 python3 sdd-builder/scripts/antigravity_packaging.py --sync-agents
 ```
 
-2. **Exportação e instalação do bundle Antigravity**:
+3. **Exportação atômica direta do bundle Antigravity**:
 
 ```bash
 python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force
 ```
 
-Você pode informar qualquer diretório de destino desejado. Sem a flag `--force`, o script recusa sobrescrever um destino existente retornando o código de erro `AGY002` (proteção contra sobrescrita acidental). O bundle exportado reúne `plugin.json` (de `.antigravity-plugin/plugin.json`), `agents/` (os 13 perfis de `antigravity-agents/`), `skills/` e `README.md`.
+Com `--force`, a exportação é **atômica**: o utilitário monta o bundle em um diretório de staging temporário irmão no mesmo filesystem (`dest_dir.parent`), executa pós-validação completa (estrutura, 13 agentes, 7 skills, hashes SHA-256 e 0 ferramentas Claude Code proibidas) antes da troca e **preserva integralmente a instalação anterior em caso de qualquer erro** (removendo o staging sem deixar resíduos). Você pode informar qualquer diretório de destino desejado; sem a flag `--force`, o script recusa sobrescrever um destino existente retornando o código de erro `AGY002`. O bundle exportado reúne `plugin.json` (de `.antigravity-plugin/plugin.json`), `agents/` (os 13 perfis de `antigravity-agents/`), `skills/` e `README.md`.
+
+4. **Auditoria do bundle instalado (`--check-installed`)** — verifica a integridade do destino instalado (padrão `~/.gemini/config/plugins/sdd-builder-plugin`, aceitando `[dest_dir]` opcional e `--json`), detectando drift de versão, hash ou arquivos ausentes/extras (`AGY003`), ferramentas Claude Code proibidas (`AGY001`) e destino inexistente (`AGY002`):
+
+```bash
+python3 sdd-builder/scripts/antigravity_packaging.py --check-installed --json
+```
 
 ## Verificação determinística multi-host
 
 Após alterar manifests, agentes, skills ou contratos, execute as verificações determinísticas abaixo a partir da raiz do repositório:
 
 ```bash
-# Suíte Python de empacotamento Antigravity e contratos multi-host
+# Suíte Python de empacotamento Antigravity, contratos multi-host, orchestrator e adaptação de harnesses
 python3 -m unittest discover -s sdd-builder/tests -v
 
-# Auditoria determinística de manifests, metadados e paridade de agentes entre os hosts
+# Auditoria determinística de manifests, metadados e paridade de agentes entre os 5 empacotamentos físicos
 python3 sdd-builder/scripts/antigravity_packaging.py --check --json
+
+# Auditoria do bundle Antigravity instalado (detecta drift AGY003 e ferramentas proibidas AGY001)
+python3 sdd-builder/scripts/antigravity_packaging.py --check-installed --json
 
 # Checagem de tipos e testes unitários do adaptador OpenCode 2.2.6
 cd sdd-builder/opencode && npm run check && npm test
