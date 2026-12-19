@@ -21,6 +21,28 @@ skills:
 
 # sdd-spec-builder
 
+## Modelo e esforço de raciocínio na entrada
+
+`--model-plan` é opt-in, desativado por padrão. Sem a flag, mantenha
+`spec-model=inherit`, `implementation-model=inherit`, `test-model=inherit` e
+`reasoning=inherit` sem seletor, sem perguntas obrigatórias e sem bloqueio por padrão.
+Mesmo sem a flag, valide overrides como `spec-model=<ID>` e `spec-reasoning=<nível>`.
+Cada escolha individual prevalece sobre o grupo no campo correspondente.
+
+Com a flag em execução não interativa (CI, headless ou batch sem canal de pergunta),
+mesmo com overrides, retorne imediatamente `blocked` (`MP001`), sem espera indefinida,
+sem criar ou editar arquivos e sem alterar o roadmap. Informe harness, fonte, opções
+já descobertas e exemplos de overrides para reexecutar sem a flag conforme a seção 6.5
+de `skills/feature-builder/references/model-selection.md`.
+
+Antes de iniciar `spec`, gravar arquivos ou atualizar `specPath`, aplique a seção 6
+dessa referência. Com a flag, faça a seleção uma única vez, antes da confirmação do
+lote. Auto-Accept não decide modelos. Reutilize o plano já validado pelo orquestrador.
+Valide modelo e `reasoning` no mecanismo real do harness, inclusive nos fallbacks.
+Nunca simule escolhas no texto do prompt nem substitua um override por `inherit`
+silenciosamente. Bloqueie o despacho incompatível e informe papel, pedido, motivo e
+alternativas reais.
+
 ## Entrada pelo orquestrador da solução
 
 Com pacote `mode=solution`, aplique primeiro o contrato de solução da skill
@@ -81,17 +103,38 @@ Sem PRD não há spec. Se não encontrar um PRD no projeto, pare e oriente o usu
 
     Informe os caminhos gerados, o nível de complexidade, quantas fases o plano tem e quantos casos de teste foram especificados.
 
+## Contrato de despacho de `spec-worker`
+
+Em modo single, mantenha o fluxo direto com herança. Se a escolha exigir outro modelo
+ou esforço, despache um único worker limpo e preserve a entrevista. Para cada
+`spec-worker`, inclusive em batch ou via `define_subagent`, aplique o par de `spec`
+por parâmetro nativo ou perfil validado, sem alterar o orquestrador.
+Envie no Pacote Autocontido `model_origin`, `model_requested`, `model_resolved`, `reasoning_origin`,
+`reasoning_requested` e `reasoning_resolved`.
+
+Como worker, não troque nem simule modelo ou esforço. Não reabra a seleção, não delegue nem escreva no roadmap. Se o host
+informar divergência não autorizada, retorne `blocked` antes da escrita. Devolva os
+campos recebidos mais `model_effective` e `reasoning_effective` conforme o host ou
+`não informado pelo host`. Sem controle nativo de esforço, use `não suportado pelo host`
+para esse campo. Como coordenador, consolide essa auditoria por feature no Plano
+Inicial e no Relatório Final.
+
 ## Delegação no modo batch
 
 Use a ferramenta `Task` para disparar subagentes em lotes limitados a **`min(max-workers, available_host_slots)`** / **`min(max-workers, workerSlotCap)`** (padrão **3**), **sempre em contexto limpo sem fork** (`cleanContextParam`, ex.: `fork_turns=none` / `fork` omitido / `sdd_dispatch`). À medida que cada subagente termina, aposente-o e recicle o slot para a próxima feature da fila — nunca dispare sem teto de concorrência nem reutilize um subagente entre features. Cada prompt precisa conter o ID da feature, o caminho do PRD, o idioma resolvido, a instrução de executar os passos 1 a 6 da skill, a política de auto-aceite (Auto-Accept Policy), a proibição explícita de editar `docs/prd_map_progress.json` e a instrução de retornar apenas resumo compacto.
 
 Features de fundação (Foundation Features) em projeto greenfield rodam em sequência, uma de cada vez, na ordem da seção 8 do PRD. As demais rodam em lotes paralelos limitados depois delas.
 
-**Fallback de registro de ferramentas (`define_subagent`):** ao invocar um agente pré-declarado e o host retornar `unknown component: tool "<Nome>" not found in registry` (ou `unknown component: tool ... not found in registry`), acione imediatamente o fallback determinístico via `define_subagent` — definindo `spec-builder-worker` com `EnableWriteTools: true` para geração em batch (ou `EnableWriteTools: false` para workers somente leitura de pré-voo/análise de lacunas). Preserve `model: inherit` (ou override válido), janela limpa não bifurcada, reciclagem de slots sob o limite `min(max-workers, available_host_slots)` / `min(max-workers, workerSlotCap)`, Auto-Accept Policy, proibição explícita de editar `docs/prd_map_progress.json` e registro obrigatório de `tool-registry-fallback` em **Desvios de Orquestração**. **Proibição explícita:** NÃO degrade para execução inline quando `define_subagent` estiver disponível no host.
+**Fallback de registro e ausência silenciosa de ferramentas (`define_subagent` / override por harness):** trate deterministicamente ambos os modos de incompatibilidade em runtime ao invocar um agente pré-declarado:
 
-**Indisponibilidade de delegação e de `define_subagent`:** quando nem a ferramenta `Task`/agentes pré-declarados nem `define_subagent` estiverem disponíveis no host:
+- **Modo A — Rejeição explícita no registro (`subagentToolRegistry = incompatível-claude-tools`):** o host retorna `unknown component: tool "<Nome>" not found in registry` (ou `unknown component: tool ... not found in registry`).
+- **Modo B — Ausência silenciosa de ferramentas requeridas pelo papel (`subagentToolRegistry = silent-tool-starvation`):** o agente pré-declarado sem campo `tools:` é instanciado sem erro de registro, porém apenas com `read_file` (sem `write_file`/`edit_file`/`run_command`), ou retorna `blocked` por falta de ferramenta mínima do papel.
 
-- Em **single-project**: admite-se degradação sequencial controlada gerando as specs em sequência, avisando o usuário sobre a indisponibilidade de paralelismo e registrando o desvio em **Desvios de Orquestração**.
+Em ambos os modos, aborte imediatamente a tentativa incompleta e acione o fallback determinístico via `define_subagent` (ou override nativo por harness) — definindo **`spec-builder-worker`** com `EnableWriteTools: true` para geração em batch (`docs/<ID>-<kebab>/{spec,plan,tests}.md`) e **`prd-reviewer-worker`** com `EnableWriteTools: false` (`write_files: []`) para workers somente leitura de revisão pré-voo/análise de lacunas. Preserve `model: inherit` (ou override válido), janela limpa não bifurcada, reciclagem de slots sob o limite `min(max-workers, available_host_slots)` / `min(max-workers, workerSlotCap)`, Auto-Accept Policy, proibição explícita de editar `docs/prd_map_progress.json` e registro obrigatório de `tool-registry-fallback` em **Desvios de Orquestração** contendo `unit_id`, `actionability` (`user-action` para atualização do bundle ou `harness-limitation` quando estrutural do carregamento de agentes no host), `reason` objetivo e `requeue_opportunity` com o comando executável completo `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`. **Proibição explícita:** NÃO degrade para execução inline quando `define_subagent` estiver disponível no host.
+
+**Indisponibilidade de delegação e de `define_subagent` (`dynamicSubagentFallback = indisponível`):** quando nem a ferramenta `Task`/agentes pré-declarados nem `define_subagent` estiverem disponíveis no host:
+
+- Em **single-project**: admite-se degradação sequencial/inline controlada gerando as specs em sequência, avisando o usuário sobre a indisponibilidade de paralelismo e registrando o desvio (`unit_id`, `actionability` e `requeue_opportunity`) em **Desvios de Orquestração**.
 - Em **`mode=solution`**: retorno obrigatório `blocked` com handoff estruturado para nova sessão isolada externa — nunca execute inline no chat da solução.
 
 ## O que não fazer

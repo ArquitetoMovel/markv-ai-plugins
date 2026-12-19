@@ -38,22 +38,41 @@ somente para validar e gravar as mutações propostas de cada roadmap local.
 5. Calcule ondas no grafo combinado e exija portões de contrato, implementação e
    integração. Não libere consumidor sem fornecedor na revisão exigida. Não conclua
    incremento por contagem de `done` sem comprovar os critérios de ponta a ponta.
-6. Detecte as capacidades reais do harness. Sem delegação aninhada, receba unidades de
-   `feature-plan` e despache workers diretamente, usando `feature-review` isolado para
-   a verificação final. Diante de erro de registro de ferramentas em agentes pré-declarados
-   (`unknown component: tool "<Nome>" not found in registry` / `unknown component: tool ... not found in registry`),
-   o host pode acionar o fallback determinístico via `define_subagent` com `EnableWriteTools`
-   por papel (`true` para `spec-builder-worker`, `<stack>-specialist-worker` e `test-authoring`;
-   `false` para `prd-reviewer-worker`, `diagnostic-worker` e `test-execution` com `write_files: []`),
-   preservando contexto limpo não bifurcado, `model: inherit` (ou override válido), limite global
-   de slots (`min(max-workers, workerSlotCap)`) e registro obrigatório `tool-registry-fallback`
-   em **Desvios de Orquestração** — sem degradar para execução inline. Quando `define_subagent`
-   estiver indisponível e os agentes pré-declarados não resolverem (ou não houver contexto isolado),
-   em `mode=solution` é obrigatório retornar `blocked` com handoff estruturado para nova sessão
-   isolada externa — NUNCA executar inline no chat da solução (diferente da degradação controlada
-   admitida apenas em single-project). Use herança de modelos nos papéis sem preferência e propague
-   overrides válidos nos pacotes. Resolva somente incompatibilidades de modelos e perguntas
-   necessárias na sessão principal, respeitando escolhas já aceitas.
+6. Detecte as capacidades reais do harness (`harnessToolProfile`, `readOnlyShellCapability`:
+   `desacoplado` | `acoplado-a-write-tools` | `indisponível` e `subagentToolRegistry`). Sem
+   delegação aninhada, receba unidades de `feature-plan` e despache workers diretamente, usando
+   `feature-review` isolado para a verificação final. Diante de incompatibilidade em runtime em
+   agentes pré-declarados — **Modo A** (`incompatível-claude-tools`: erro explícito
+   `unknown component: tool "<Nome>" not found in registry` /
+   `unknown component: tool ... not found in registry`) ou **Modo B** (`silent-tool-starvation`:
+   ausência silenciosa de ferramentas requeridas pelo papel, como agente sem `tools:` instanciado
+   apenas com `read_file`, sem escrita/shell) — aborte a tentativa incompleta e acione o fallback
+   determinístico via `define_subagent` (ou override por harness equivalente) com workers sem
+   colisão e `EnableWriteTools` estritamente por papel: `true` para escritores
+   (`spec-builder-worker`, `<stack>-specialist-worker` e `test-author-worker` exclusivo para
+   `test-authoring`); `false` com `write_files: []` para leitura pura (`prd-reviewer-worker` e
+   `diagnostic-readonly-worker`); e, para execução shell imutável sob `write_files: []`
+   (`test-runner-worker` exclusivo para `test-execution` e `diagnostic-shell-worker` exclusivo para
+   `diagnostic` com comandos CLI), `EnableWriteTools: false` quando
+   `readOnlyShellCapability = desacoplado` ou `true` quando `acoplado-a-write-tools`, exigindo
+   neste caso auditoria pré/pós-unidade do working tree (`git status --porcelain=v1` +
+   checksum/stat, invalidando imediatamente a unidade como `failed` e bloqueando a aprovação da
+   fase diante de qualquer arquivo criado, modificado ou removido) e registro do desvio
+   `readonly-shell-elevation` (`actionability: harness-limitation`). Preserve contexto limpo não
+   bifurcado, `model: inherit` (ou override válido), limite global de slots
+   (`min(max-workers, workerSlotCap)`) e registro obrigatório em **Desvios de Orquestração** com
+   `unit_id` e `actionability` (`user-action` | `harness-limitation`), separando
+   `tool-registry-fallback` (com `requeue_opportunity` executável completo:
+   `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`)
+   de `readonly-shell-elevation` — sem degradar para execução inline. Quando `define_subagent`
+   estiver indisponível e os agentes pré-declarados não resolverem, quando
+   `readOnlyShellCapability = indisponível` ou quando não houver contexto isolado, em
+   `mode=solution` é obrigatório retornar `blocked` com handoff estruturado para nova sessão
+   isolada externa — NUNCA executar inline no chat da solução (diferente da degradação
+   sequencial/inline controlada admitida apenas em single-project). Use herança de modelos nos
+   papéis sem preferência e propague overrides válidos nos pacotes. Resolva somente
+   incompatibilidades de modelos e perguntas necessárias na sessão principal, respeitando escolhas
+   já aceitas.
 7. Compartilhe `max-workers=3` entre todas as janelas e workers. Reserve slots/Git antes
    do despacho; serialize mutações no mesmo `gitRoot`, inclusive réplicas. Libere Git
    ao receber o retorno antes de aplicar/publicar propostas, sem writers órfãos.

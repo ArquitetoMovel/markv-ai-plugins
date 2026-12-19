@@ -107,8 +107,8 @@ atualize imediatamente `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` conten
 - **Timestamp (UTC):** <ISO-8601>
 - **Branch de integração:** <branch> | **HEAD SHA:** <sha>
 - **Folga de contexto:** <XX% livre ou heurística: N unidades>
-- **Harness / Capacidades:** <harness, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover, subagentToolRegistry, dynamicSubagentFallback>
-- **Política de modelos:** programação=<origem/solicitado/resolvido>, testes=<origem/solicitado/resolvido>
+- **Harness / Capacidades:** <harness, harnessToolProfile, readOnlyShellCapability, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover, subagentToolRegistry, dynamicSubagentFallback>
+- **Política de modelos e reasoning:** `--model-plan`=<ativo|inativo> (`on|off`, fonte=<session|cli-local-config|informative-reference|n/a>) | programação=<model_origin/model_requested/model_resolved/model_effective; reasoning_origin/reasoning_requested/reasoning_resolved/reasoning_effective>, testes=<model_origin/model_requested/model_resolved/model_effective; reasoning_origin/reasoning_requested/reasoning_resolved/reasoning_effective> | papéis configurados (`spec`, `implementation`, `integration`, `test-authoring`, `test-execution`, `diagnostic`): `<papel>`=modelo:`<origem/solicitado/resolvido/efetivo>`, reasoning:`<reasoning_origin/reasoning_requested/reasoning_resolved/reasoning_effective>` (usar `não suportado pelo host` ou `não informado pelo host` quando aplicável)
 
 ## Features e Worktrees
 | Feature | Status Roadmap | Worktree / Branch | Base Commit | Último Commit | Próxima Ação |
@@ -125,7 +125,7 @@ atualize imediatamente `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` conten
 - <decisão curta>
 
 ## Desvios de Orquestração Registrados
-- <timestamp> | <tipo> | <motivo> | <próxima oportunidade de reenfileiramento>
+- <timestamp> | <unit_id> | <tipo> | <actionability: user-action|harness-limitation> | <motivo> | <requeue_opportunity>
 
 ## Trabalho Pendente (Ordem Exata de Retomada)
 1. <próximo passo concreto>
@@ -170,13 +170,70 @@ conclusão, falha ou desvio:
   "started_at": "2026-11-22T21:30:00Z",
   "updated_at": "2026-11-22T21:45:00Z",
   "capabilities": {
-    "harness": "nome",
+    "harness": "Antigravity Agy CLI",
+    "harnessToolProfile": "antigravity-agy-cli",
+    "readOnlyShellCapability": "acoplado-a-write-tools",
     "workerSlotCap": 3,
     "cleanContextParam": "fork_turns=none",
     "contextTelemetry": "exposto",
     "sessionRollover": "handoff manual",
-    "subagentToolRegistry": "nativo-compatível",
+    "subagentToolRegistry": "silent-tool-starvation",
     "dynamicSubagentFallback": "disponível (define_subagent)"
+  },
+  "model_plan": {
+    "enabled": false,
+    "harness": "Antigravity Agy CLI",
+    "discovery_source": null,
+    "roles": {
+      "spec": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "implementation": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "integration": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-authoring": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-execution": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "diagnostic": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      }
+    }
   },
   "units": [
     {
@@ -193,6 +250,10 @@ conclusão, falha ou desvio:
       "model_requested": "inherit",
       "model_resolved": "inherit",
       "model_effective": "não informado pelo host",
+      "reasoning_origin": "default",
+      "reasoning_requested": "inherit",
+      "reasoning_resolved": "inherit",
+      "reasoning_effective": "não informado pelo host",
       "context_free_pct": 78,
       "artifact_path": null,
       "status": "completed",
@@ -203,18 +264,50 @@ conclusão, falha ou desvio:
   "orchestration_deviations": [
     {
       "timestamp": "2026-11-22T21:40:00Z",
-      "type": "worker-reuse | inline-unit | missing-clean-fork | fragmented-validation | tool-registry-fallback",
-      "unit_id": "F07-P2-U2",
-      "reason": "motivo concreto e objetivo",
-      "requeue_opportunity": "próximo slot livre após conclusão da unidade F04-P2-U1"
+      "type": "tool-registry-fallback",
+      "unit_id": "F04-P1-U1",
+      "actionability": "user-action",
+      "reason": "silent-tool-starvation detectado em agente pré-declarado sem tools: (instanciado apenas com read_file); fallback acionado via define_subagent (python-specialist-worker, EnableWriteTools=true)",
+      "requeue_opportunity": "python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force"
+    },
+    {
+      "timestamp": "2026-11-22T21:43:00Z",
+      "type": "readonly-shell-elevation",
+      "unit_id": "F04-P1-U2",
+      "actionability": "harness-limitation",
+      "reason": "readOnlyShellCapability=acoplado-a-write-tools exigiu EnableWriteTools=true em test-runner-worker (write_files=[]); auditoria pré/pós-unidade do working tree (git status --porcelain=v1 + checksum/stat) aprovada sem mutações",
+      "requeue_opportunity": "migrar test-runner-worker para EnableWriteTools=false quando o harness expuser readOnlyShellCapability=desacoplado"
     }
   ]
 }
 ```
 
-Valores válidos em `capabilities`: `subagentToolRegistry` aceita `nativo-compatível`,
-`incompatível-claude-tools` ou `não-aplicável`; `dynamicSubagentFallback` aceita
-`disponível (define_subagent)`, `disponível (<primitiva>)` ou `indisponível`.
+Valores válidos em `capabilities`:
+- `harnessToolProfile` aceita `antigravity-agy-cli`, `codex-native`, `claude-code-native`,
+  `opencode-adapter`, `pi-native` ou `grok-build-cursor-native`;
+- `readOnlyShellCapability` aceita `desacoplado`, `acoplado-a-write-tools` ou
+  `indisponível`;
+- `subagentToolRegistry` aceita `nativo-compatível`, `incompatível-claude-tools`,
+  `silent-tool-starvation` ou `não-aplicável`;
+- `dynamicSubagentFallback` aceita `disponível (define_subagent)`, `disponível (<primitiva>)`
+  ou `indisponível`.
+
+Campos aditivos de modelo e esforço de raciocínio (`--model-plan` e `reasoning_*`, 100% retrocompatíveis):
+- **`model_plan`** (raiz, opcional): objeto `{ enabled, harness, discovery_source, roles }` com
+  `enabled` (`true` quando ativado via `--model-plan`; `false` sem a flag — quando ausente em
+  ledgers legados, equivale a `enabled: false`, `discovery_source: null` e `roles: {}`),
+  `discovery_source` (`session`, `cli-local-config`, `informative-reference` ou `null`) e
+  `roles` cobrindo os 6 papéis canônicos (`spec`, `implementation`, `integration`,
+  `test-authoring`, `test-execution`, `diagnostic`).
+- **`units[].reasoning_origin`**: `default`, `preference` ou `explicit` (quando ausente em
+  ledger legado, equivale a `default`).
+- **`units[].reasoning_requested`**: `inherit` ou nível solicitado (ex.: `Low`, `Medium`,
+  `High`, `XHigh`; quando ausente, equivale a `inherit`).
+- **`units[].reasoning_resolved`**: `inherit`, nível real resolvido no mecanismo do host ou
+  `não suportado pelo host` (quando ausente, equivale a `inherit`).
+- **`units[].reasoning_effective`**: nível efetivamente aplicado pelo host,
+  `não suportado pelo host` ou `não informado pelo host` (quando ausente, equivale a
+  `não informado pelo host`; nunca inferido de texto de prompt).
 
 ### 3.1.1 Extensão Aditiva para Pipeline Contínuo (orchestrator-builder)
 
@@ -231,7 +324,9 @@ Quando o ledger é mantido pelo `orchestrator-builder`, três campos aditivos op
   de spec (`spec-worker`) de unidades `work-unit` de desenvolvimento no mesmo pool de slots
   (quando ausente, equivale a `"dev"`).
 
-Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
+No exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`, o perfil de
+`implementation` não oferece controle nativo de esforço. O usuário confirmou prosseguir
+sem esse controle (`MP004`). O pedido `Medium` permanece no histórico.
 
 ```json
 {
@@ -242,13 +337,70 @@ Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
   "started_at": "2026-12-18T01:30:00Z",
   "updated_at": "2026-12-18T01:52:00Z",
   "capabilities": {
-    "harness": "Antigravity CLI",
+    "harness": "Antigravity Agy CLI",
+    "harnessToolProfile": "antigravity-agy-cli",
+    "readOnlyShellCapability": "acoplado-a-write-tools",
     "workerSlotCap": 3,
     "cleanContextParam": "fork_turns=none",
     "contextTelemetry": "exposto",
     "sessionRollover": "handoff manual",
     "subagentToolRegistry": "incompatível-claude-tools",
     "dynamicSubagentFallback": "disponível (define_subagent)"
+  },
+  "model_plan": {
+    "enabled": true,
+    "harness": "Antigravity Agy CLI",
+    "discovery_source": "session",
+    "roles": {
+      "spec": {
+        "model_origin": "explicit",
+        "model_requested": "Opus 5.5",
+        "model_resolved": "Opus 5.5",
+        "reasoning_origin": "explicit",
+        "reasoning_requested": "High",
+        "reasoning_resolved": "High"
+      },
+      "implementation": {
+        "model_origin": "explicit",
+        "model_requested": "Gemini 4 Neon",
+        "model_resolved": "Gemini 4 Neon",
+        "reasoning_origin": "explicit",
+        "reasoning_requested": "Medium",
+        "reasoning_resolved": "não suportado pelo host"
+      },
+      "integration": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-authoring": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-execution": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "diagnostic": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      }
+    }
   },
   "feature_states": {
     "F01": {
@@ -292,10 +444,14 @@ Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
       "base_commit": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
       "tested_commit": null,
       "attempt": 1,
-      "model_origin": "default",
-      "model_requested": "inherit",
-      "model_resolved": "inherit",
-      "model_effective": "não informado pelo host",
+      "model_origin": "explicit",
+      "model_requested": "Opus 5.5",
+      "model_resolved": "Opus 5.5",
+      "model_effective": "Opus 5.5",
+      "reasoning_origin": "explicit",
+      "reasoning_requested": "High",
+      "reasoning_resolved": "High",
+      "reasoning_effective": "High",
       "context_free_pct": 82,
       "artifact_path": null,
       "status": "completed",
@@ -313,10 +469,14 @@ Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
       "base_commit": "2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c",
       "tested_commit": null,
       "attempt": 1,
-      "model_origin": "default",
-      "model_requested": "inherit",
-      "model_resolved": "inherit",
+      "model_origin": "explicit",
+      "model_requested": "Gemini 4 Neon",
+      "model_resolved": "Gemini 4 Neon",
       "model_effective": "não informado pelo host",
+      "reasoning_origin": "explicit",
+      "reasoning_requested": "Medium",
+      "reasoning_resolved": "não suportado pelo host",
+      "reasoning_effective": "não suportado pelo host",
       "context_free_pct": 74,
       "artifact_path": null,
       "status": "running",
@@ -329,8 +489,17 @@ Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
       "timestamp": "2026-12-18T01:35:05Z",
       "type": "tool-registry-fallback",
       "unit_id": "F02-SPEC-U1",
-      "reason": "unknown component: tool \"Read\" not found in registry",
-      "requeue_opportunity": "atualizar bundle Antigravity via scripts/antigravity_packaging.py --export-bundle"
+      "actionability": "user-action",
+      "reason": "unknown component: tool \"Read\" not found in registry ao invocar agente pré-declarado; fallback acionado via define_subagent (spec-builder-worker, EnableWriteTools=true)",
+      "requeue_opportunity": "python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force"
+    },
+    {
+      "timestamp": "2026-12-18T01:48:10Z",
+      "type": "readonly-shell-elevation",
+      "unit_id": "F02-P1-U2",
+      "actionability": "harness-limitation",
+      "reason": "readOnlyShellCapability=acoplado-a-write-tools exigiu EnableWriteTools=true em test-runner-worker (write_files=[]); auditoria pré/pós-unidade do working tree (git status --porcelain=v1 + checksum/stat) aprovada sem mutações",
+      "requeue_opportunity": "migrar test-runner-worker para EnableWriteTools=false quando o harness expuser readOnlyShellCapability=desacoplado"
     }
   ]
 }
@@ -348,16 +517,53 @@ No momento exato em que ocorrer qualquer um dos eventos abaixo, registre imediat
    disponível no host e o worker herdou histórico da conversa pai.
 4. **`fragmented-validation`:** uma checagem de validação foi fragmentada em múltiplas
    rodadas ou adiada para a barreira seguinte.
-5. **`tool-registry-fallback`:** um agente pré-declarado do plugin falhou na resolução de
-   ferramentas no registro do host (`unknown component: tool "<Nome>" not found in registry`)
-   e o orquestrador acionou `define_subagent` (ou degradou na ausência dessa primitiva).
-   Registre o erro literal em `reason` e a oportunidade de atualização de empacotamento/bundle
-   do plugin em `requeue_opportunity`.
+5. **`tool-registry-fallback`:** um agente pré-declarado do plugin falhou na resolução ou
+   carregamento de ferramentas no host — seja por **Modo A** (rejeição explícita no registro:
+   `unknown component: tool "<Nome>" not found in registry`, `subagentToolRegistry = incompatível-claude-tools`)
+   ou por **Modo B** (ausência silenciosa de ferramentas requeridas pelo papel,
+   `subagentToolRegistry = silent-tool-starvation`, ex.: agente sem campo `tools:` instanciado
+   apenas com `read_file`) — e o orquestrador acionou `define_subagent` ou override por harness
+   (ou degradou de forma controlada em single-project / retornou `blocked` em `mode=solution`
+   na ausência dessa primitiva). Este tipo é estritamente separado de `readonly-shell-elevation`.
+   Registre o erro literal ou diagnóstico de ausência silenciosa em `reason`, classifique
+   `actionability` como `user-action` (quando resolúvel por atualização/reinstalação do bundle)
+   ou `harness-limitation` (quando estrutural do carregamento de agentes do host) e informe em
+   `requeue_opportunity` o comando executável completo para atualização do bundle Antigravity:
+   `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`.
+6. **`readonly-shell-elevation`:** estritamente separado de `tool-registry-fallback`.
+   Registrado sempre que `readOnlyShellCapability = acoplado-a-write-tools` exigir
+   `EnableWriteTools: true` em uma unidade de execução shell sob contrato imutável
+   `write_files: []` (`test-runner-worker` ou `diagnostic-shell-worker`), ou quando
+   `readOnlyShellCapability = indisponível` impedir execução shell em subagentes. Exige
+   sempre `unit_id` e `actionability: "harness-limitation"`.
+   - **Auditoria pré/pós-unidade do working tree (obrigatória sob `readOnlyShellCapability = acoplado-a-write-tools`):**
+     antes do despacho e imediatamente após o retorno da unidade, o orquestrador captura
+     `git status --porcelain=v1` + checksum/stat (SHA-256 ou `mtime` + `size` + SHA-256) dos
+     arquivos do working tree (excluindo o diretório externo de artefatos da Camada 1
+     `<git-common-dir>/sdd-runs/<run-id>/artifacts/`, único destino autorizado para gravação
+     de logs/bundles pelo worker), persistindo o snapshot de auditoria quando aplicável em
+     `<git-common-dir>/sdd-runs/<run-id>/artifacts/<unit_id>-audit.json`.
+   - **Zero divergências:** registra `readonly-shell-elevation` (`unit_id`,
+     `actionability: "harness-limitation"`) confirmando integridade do working tree e aceita
+     o retorno da unidade normalmente.
+   - **Violação detectada (qualquer arquivo criado, modificado ou removido no working tree):**
+     **invalida imediatamente a unidade como `failed`** no `ledger.json` (independentemente de
+     o worker reportar `completed` ou testes aprovados), registra os caminhos violadores em
+     `reason` do desvio `readonly-shell-elevation` (`unit_id`,
+     `actionability: "harness-limitation"`) e **bloqueia a aprovação da fase** (e a transição
+     para `done`) até reconciliação segura do working tree (preservando diffs preexistentes —
+     nunca executar `git reset --hard` cego) e reexecução com integridade comprovada.
 
-Cada entrada **DEVE** informar obrigatoriamente:
-- **`reason`** (motivo técnico real), e
+Cada entrada em `orchestration_deviations` **DEVE** informar obrigatoriamente:
+- **`timestamp`** (ISO-8601 UTC do momento do desvio),
+- **`type`** (`inline-unit` | `worker-reuse` | `missing-clean-fork` | `fragmented-validation` | `tool-registry-fallback` | `readonly-shell-elevation`),
+- **`unit_id`** (ID não vazio da unidade afetada, ex.: `F10-P2-U3`, `F10-STEP4.2-DIAG`),
+- **`actionability`** (`user-action` para ações corrigíveis pelo usuário/mantenedor — ex.: atualizar bundle em `tool-registry-fallback` — ou `harness-limitation` para limitações estruturais do host — ex.: `readonly-shell-elevation`),
+- **`reason`** (motivo técnico real e objetivo; em violação da auditoria pré/pós-unidade, a lista exata de caminhos violadores), e
 - **`requeue_opportunity`** (próxima oportunidade concreta de devolver o trabalho a workers
-  limpos / consolidar a validação no mesmo SHA).
+  limpos / consolidar a validação no mesmo SHA; para atualização do bundle Antigravity, usar
+  sempre o comando completo executável
+  `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`).
 
 ---
 
@@ -380,7 +586,8 @@ produto:
   - `run-summary.md` — resumo consolidado da execução (mesmo conteúdo base do Passo 10)
   - `metrics.json` — métricas agregadas (contagem de unidades por papel/status, retries,
     desvios por tipo, features fechadas, bundles analisados, folga mínima de contexto)
-  - `artifacts/` — logs verbosos e bundles de teste (`.xcresult`, JUnit XML, TRX). Logs e
+  - `artifacts/` — logs verbosos, snapshots de auditoria pré/pós-unidade
+    (`<unit_id>-audit.json`) e bundles de teste (`.xcresult`, JUnit XML, TRX). Logs e
     bundles pesados podem ser limpos opcionalmente após o parse e fechamento da execução,
     mas os quatro arquivos estruturados leves acima permanecem retidos localmente como
     insumo empírico para retrospectivas e evolução do plugin.

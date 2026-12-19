@@ -47,7 +47,7 @@ Generate implementation-ready technical specifications based on the project's PR
 
 - **Single-feature mode (default):** operates on one feature at a time, identified by its PRD feature ID (F01, F02...), with an interactive interview (Steps 1–6 below).
 - **Batch mode:** operates on multiple features from the same wave in bounded parallel batches (`min(max-workers, available_host_slots)`, default `3`), auto-accepting all interview recommendations. Activated automatically when the input contains multiple IDs, a wave reference, or a mix. See the **Batch Mode** section near the end of this file.
-- **Modo Delegado de Revisão Pré-Voo / Análise de Lacunas (Pre-flight Gap Analysis):** ativado quando o projeto já possui PRD e specs existentes/parciais que precisam ser auditadas contra a base de código antes de disparar ondas de implementação. Em vez de ler toda a documentação e o código-fonte inline no orquestrador principal, despache workers filhos somente leitura em contexto limpo por onda/feature (respeitando `min(max-workers, available_host_slots)`, padrão `3`, reciclando slots ao concluir) para retornar saídas estruturadas e compactas: (1) divergências entre código e spec com evidência exata `arquivo:linha`, (2) lacunas de contrato/AC/teste, (3) decisões técnicas propostas e (4) itens que exigem aprovação do usuário. Se a invocação do agente pré-declarado falhar por erro de registro de ferramentas (`unknown component: tool "<Nome>" not found in registry`), acione imediatamente `define_subagent` com `prd-reviewer-worker` (`EnableWriteTools: false`) conforme o protocolo oficial de fallback em B.5, sem degradar para leitura inline. O orquestrador consolida os retornos compactos e decide com o usuário antes de regenerar specs ou iniciar a etapa 3.
+- **Modo Delegado de Revisão Pré-Voo / Análise de Lacunas (Pre-flight Gap Analysis):** ativado quando o projeto já possui PRD e specs existentes/parciais que precisam ser auditadas contra a base de código antes de disparar ondas de implementação. Em vez de ler toda a documentação e o código-fonte inline no orquestrador principal, despache workers filhos somente leitura em contexto limpo por onda/feature (respeitando `min(max-workers, available_host_slots)`, padrão `3`, reciclando slots ao concluir) para retornar saídas estruturadas e compactas: (1) divergências entre código e spec com evidência exata `arquivo:linha`, (2) lacunas de contrato/AC/teste, (3) decisões técnicas propostas e (4) itens que exigem aprovação do usuário. Se a invocação do agente pré-declarado falhar no **Modo A** por rejeição explícita no registro de ferramentas (`unknown component: tool "<Nome>" not found in registry`, `subagentToolRegistry = incompatível-claude-tools`) ou no **Modo B** por ausência silenciosa de ferramentas requeridas pelo papel (`subagentToolRegistry = silent-tool-starvation`, ex.: agente pré-declarado sem `tools:` instanciado apenas com `read_file`, sem as capacidades mínimas do papel), aborte a tentativa incompleta e acione imediatamente `define_subagent` (ou override equivalente do harness) com `prd-reviewer-worker` (`EnableWriteTools: false`, leitura pura) conforme o protocolo oficial de fallback em B.5, sem degradar para leitura inline quando a primitiva dinâmica estiver disponível e registrando `tool-registry-fallback` com `unit_id`, `actionability` (`user-action` | `harness-limitation`), `reason` e `requeue_opportunity`. O orquestrador consolida os retornos compactos e decide com o usuário antes de regenerar specs ou iniciar a etapa 3.
 
 This is **Step 2 of the SDD journey**: it reads the PRD produced by `prd-builder`, consumes the roadmap to know which features are still `todo`, and produces the inputs that `feature-builder` implements.
 
@@ -71,11 +71,77 @@ If the PRD is in pt-BR, `spec.md`, `plan.md` and `tests.md` are in pt-BR. Code i
 
 ---
 
+## Planejamento de modelos e esforço de raciocínio (`--model-plan`)
+
+O orquestrador aplica a seção 6 de [model-selection.md](../feature-builder/references/model-selection.md)
+uma vez por execução, **antes de iniciar `spec`, editar arquivos, atualizar `specPath` ou marcar
+`in-progress`**. A Etapa 2 nunca altera o `status` da feature.
+
+### Entrada e precedência
+
+- `--model-plan` é opt-in, desativado por padrão. Sem a flag, não abra seletores interativos.
+  Sem overrides nem preferências, mantenha `implementation-model=inherit`, `test-model=inherit`
+  e `reasoning=inherit`, sem perguntas obrigatórias nem bloqueio por seleção de modelos.
+  Mesmo sem a flag, valide e aplique overrides explícitos e preferências aceitas.
+- Aceite `spec-model=inherit|<ID>` e `spec-reasoning=inherit|<nível>` para `spec`. Os seis papéis
+  (`spec`, `implementation`, `integration`, `test-authoring`, `test-execution`, `diagnostic`)
+  aceitam `<papel>-model` e `<papel>-reasoning`. Os atalhos são `programação`
+  (`implementation-model` e `implementation-reasoning` para implementação e integração,
+  incluindo `spec` apenas no pipeline contínuo), `testes` (`test-model` e `test-reasoning`
+  para autoria, execução e diagnóstico) e `todos` (`all-models` e `reasoning`).
+- Resolva modelo e esforço separadamente, por papel, nesta ordem de precedência
+  **papel individual > grupo específico > todos > escolha interativa confirmada > preferência aceita > `inherit`**.
+  Registre `explicit` para overrides e escolhas confirmadas, `preference` para preferências e
+  `default` para campos não alterados. Preserve o modelo e o esforço do orquestrador principal.
+
+### Seleção interativa e bloqueio não interativo
+
+Com `--model-plan`, identifique o harness e o `harnessToolProfile`. Descubra modelos e níveis
+de `reasoning` em três níveis. Consulte a fonte de descoberta (`discovery_source`) nesta ordem,
+começando pelo schema/enum da sessão
+(`session`), CLI/configuração local documentada sem credenciais (`cli-local-config`) e,
+na falta de catálogo, matriz por família (`informative-reference`) rotulada como
+**referência informativa (acesso da conta não verificado)**.
+
+- Sem canal interativo (CI, headless ou batch), mesmo com overrides, retorne imediatamente
+  `blocked` (`MP001`), sem espera indefinida, sem criar ou editar arquivos e sem marcar `in-progress`
+  ou alterar `specPath` em `docs/prd_map_progress.json`. Inclua harness, fonte, opções descobertas
+  e exemplos de overrides explícitos para reexecutar sem a flag, como
+  `spec-model=<ID> spec-reasoning=<nível>`, `implementation-model=<ID> implementation-reasoning=<nível>`,
+  `test-model=<ID> test-reasoning=<nível>` e `all-models=<ID> reasoning=<nível>`.
+- Com canal interativo, inclusive em batch, exiba harness, fonte, modelos e níveis de
+  `reasoning` suportados ou a limitação do host. Mostre os seis papéis com overrides
+  pré-preenchidos. Permita escolher modelo e/ou esforço por papel ou grupo, mantendo
+  `inherit` nos papéis não alterados. Após validar, exiba a matriz no Plano Inicial.
+
+### Validação e despacho com ou sem a flag
+
+Valide cada par resolvido contra o mecanismo real do harness antes do despacho.
+Consulte o catálogo sem a flag apenas se necessário. Aplique os valores no parâmetro
+nativo da chamada ou no perfil validado, inclusive via `define_subagent`. É proibido
+simular modelo ou esforço de raciocínio no texto do prompt. Os campos do pacote servem
+para auditoria. Em caso de incompatibilidade, aplique `MP002`–`MP005` em **Edge Cases**.
+
+- **Feature individual:** mantenha o fluxo direto com herança. Se a escolha de `spec`
+  exigir um modelo ou esforço diferente de `inherit`, despache um único `spec-worker` em contexto limpo,
+  com os metadados de auditoria de B.5. Preserve a entrevista do Step 2, mediada pelo
+  orquestrador se necessário, sem Auto-Accept de batch. Apenas o orquestrador atualiza
+  `specPath` após validar o retorno. Se o host não puder aplicar a escolha, bloqueie
+  antes da escrita, inclusive em qualquer fallback inline.
+- **Pacote delegado** (individual, batch, pipeline ou solução): o `spec-worker` consome os
+  valores resolvidos, sem repetir a seleção, abrir outro worker ou alterar o roadmap.
+  Se o host informar divergência não autorizada, retorne `blocked` antes da escrita.
+
+---
+
 ## Execution Steps (6 Steps)
 
 Note: These are internal agent execution steps. The OUTPUT plan document will have 1-5 phases based on feature complexity.
 
 ### Step 1: Resolve Input and Pre-Analysis
+
+**Antes de 1.1:** aplique o planejamento acima na entrada individual. Um `spec-worker`
+já despachado usa o pacote recebido e segue diretamente para 1.1.
 
 **1.1: Identify the PRD and the target feature**
 
@@ -345,10 +411,17 @@ All three documents:
 **Save the three files to `docs/<feature-id>-<kebab-name>/spec.md`, `.../plan.md` and `.../tests.md`.** Create the folder if it doesn't exist. Verify all three with the Read tool.
 
 **Update the roadmap.** Following the `progress-tracker` skill, set `specPath` of this feature to the generated folder. Do NOT change `status` — spec generation does not start implementation, so the feature stays `todo`. In Batch Mode this update is performed once by the orchestrator after all sub-agents return; sub-agents never write to the roadmap.
+Em qualquer despacho delegado, devolva o caminho ao orquestrador para a atualização.
 
 ### Step 6: Output Result
 
 Inform the paths of the spec, plan and tests files, the complexity level of the feature, how many phases are in the plan, and how many test cases were specified.
+
+No retorno do papel `spec`, inclua `model_origin`, `model_requested`, `model_resolved`,
+`model_effective`, `reasoning_origin`, `reasoning_requested`, `reasoning_resolved` e
+`reasoning_effective`. Use apenas valores efetivos reportados pelo host ou
+`não informado pelo host`. Sem controle nativo de esforço, registre
+`reasoning_effective: "não suportado pelo host"`. Nunca deduza valores do prompt.
 
 ---
 
@@ -381,6 +454,7 @@ Step 1 (Resolve Input and Pre-Analysis) is adapted for the batch context as desc
 
 **B.1: Resolve the batch**
 
+- **Antes de resolver o lote**, aplique o planejamento acima uma vez, inclusive a validação dos overrides sem `--model-plan`. Com a flag e sem canal interativo, retorne `MP001` antes de B.4/B.5. A política de Auto-Accept não autoriza escolhas de modelo ou esforço.
 - **Locate the PRD** using Step 1.1 rules (user-provided path, `docs/PRD.md`, `PRD.md`, or similar). If no PRD is found, stop and direct the user to `prd-builder`. If multiple plausible PRDs exist, ask the user which one BEFORE continuing — this is the first possible interactive pause in the orchestrator.
 - Read the roadmap for `lang` and current statuses. Pass the resolved language to every sub-agent.
 - Parse input into a list of target features (expand waves, merge lists, deduplicate).
@@ -413,6 +487,9 @@ Batch plan for <input>:
 Mode: parallel (up to min(max-workers, available_host_slots), default 3; slots recycled per feature)   # or "sequential (Foundation detected)" when applicable
 Codebase state: Foundation complete   # or greenfield / Partial Foundation
 Output language: en   # resolved from the roadmap's lang field
+Modelo e esforço (spec) | --model-plan=<on|off> | discovery_source=<fonte ou n/a>
+model_origin=<origem> | model_requested=<pedido> | model_resolved=<resolvido> | model_effective=<efetivo>
+reasoning_origin=<origem> | reasoning_requested=<pedido> | reasoning_resolved=<resolvido> | reasoning_effective=<efetivo>
 Auto-accept: all spec-builder recommendations will be applied
 Destination: docs/F04-video-library/, docs/F07-background-processing-pipeline/, docs/F12-administration-panel/
 
@@ -432,34 +509,38 @@ Proceed only on explicit "yes". On "no" or any negative/ambiguous response, abor
 
 - **Sequential phase (Foundations only, when greenfield or Partial Foundation):** dispatch Foundation sub-agents one at a time in clean, non-forked contexts, waiting for each to complete before starting the next, in the order they appear in PRD Section 8.
 - **Parallel phase (bounded concurrency + clean slot recycling):** dispatch remaining sub-agents in bounded batches up to **`min(max-workers, available_host_slots)`** (default **`3`**). Every sub-agent MUST start in a clean, non-forked context (`cleanContextParam`, e.g., `fork_turns=none`, omitted `fork`, or `sdd_dispatch`). As each sub-agent finishes, retire it and recycle its slot for the next queued feature — never fan out unboundedly past host slot limits and never reuse a sub-agent across features.
-- Each sub-agent prompt includes:
+- No despacho nativo de cada `spec-worker`, aplique o par validado do papel `spec`. Inclua no Pacote Autocontido:
   - The target feature ID and the PRD path
   - The resolved output language
+  - Metadados de auditoria de `spec` (`model_origin`, `model_requested`, `model_resolved`, `reasoning_origin`, `reasoning_requested`, `reasoning_resolved`)
+  - Proibição de o worker escolher, trocar ou simular seu próprio modelo ou nível de `reasoning`. Retorne `model_effective` e `reasoning_effective` conforme o Step 6, sem repetir o planejamento.
   - Instruction to execute Steps 1–6 of this SKILL.md for that feature
   - The Auto-Accept Policy below, replacing the interactive interview (Step 2)
   - Reminder to save `spec.md`, `plan.md` and `tests.md` per Step 5
   - Explicit instruction NOT to write to `docs/prd_map_progress.json`
-  - Instruction to return a compact summary (generated paths, complexity, phase count, test case count, key assumptions) instead of pasting full documents into the parent context.
+  - Devolva somente o resumo compacto com caminhos, complexidade, número de fases e casos de teste, premissas e os oito campos de auditoria do Step 6.
 
 Each sub-agent performs its own Pattern Discovery (Step 1.3) independently — no sharing between sub-agents.
 
-**Protocolo oficial de fallback via `define_subagent` (incompatibilidade de registro de ferramentas):**
+**Protocolo oficial de adaptação e fallback via `define_subagent` (Modo A — rejeição de registro — e Modo B — ausência silenciosa de ferramentas):**
 
-- **Gatilho literal:** erro de construção de executor ou resolução de ferramentas ao invocar um agente pré-declarado do plugin, como `unknown component: tool "<Nome>" not found in registry` (por exemplo, ferramentas Claude Code `Read`, `Glob`, `Grep`, `Write`, `Edit`, `Bash`, `Task` em harnesses como Antigravity CLI).
-- **Quando `define_subagent` estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`):**
-  - Acione imediatamente `define_subagent` para criar workers dinâmicos equivalentes ao papel:
-    - Etapa 2 Batch (`spec-builder`): `spec-builder-worker` (`EnableWriteTools: true`) carregando integralmente os Steps 1–6 de `spec-builder`, a Auto-Accept Policy, a proibição explícita de editar `docs/prd_map_progress.json` e a instrução de retorno compacto.
-    - Revisão Pré-Voo (PRD / Spec Gap Analysis): `prd-reviewer-worker` (`EnableWriteTools: false`), operando estritamente em modo somente leitura com retorno compacto.
-  - Preserve obrigatoriamente `model: inherit` (ou override válido), janela limpa não bifurcada (`cleanContextParam`), reciclagem de slot por feature/unidade, teto `min(max-workers, available_host_slots)` (padrão `3`) e o contrato completo de `spec-builder`.
-  - **Proibição explícita:** **NÃO** caia nem degrade para execução inline no orquestrador, **NÃO** silencie o erro e **NÃO** abra mão do paralelismo quando `define_subagent` estiver disponível.
-  - **Registro obrigatório:** registre imediatamente o desvio `tool-registry-fallback` em **Desvios de Orquestração** (`ledger.json`, quando houver execução rastreada, e relatório final do batch), informando `reason` (o erro literal retornado pelo host) e `requeue_opportunity` (ex.: atualizar o bundle Antigravity via `scripts/antigravity_packaging.py --export-bundle`).
+- **Gatilhos determinísticos em runtime:**
+  - **Modo A — Rejeição explícita no registro (`subagentToolRegistry = incompatível-claude-tools`):** erro de construção de executor ou resolução de ferramentas ao invocar um agente pré-declarado do plugin, contendo o padrão literal `unknown component: tool "<Nome>" not found in registry` (por exemplo, ferramentas Claude Code `Read`, `Glob`, `Grep`, `Write`, `Edit`, `Bash`, `Task` em harnesses como Antigravity CLI). Classificado como `tool-registry-fallback` com `actionability: "user-action"`.
+  - **Modo B — Ausência silenciosa de ferramentas requeridas pelo papel (`subagentToolRegistry = silent-tool-starvation`):** o agente pré-declarado é instanciado sem erro de registro, porém **sem as ferramentas mínimas exigidas pelo papel** (por exemplo, agente pré-declarado em `antigravity-agents/sdd-*.md` sem campo `tools:` instanciado apenas com `read_file`, sem `write_file`/`edit_file`/`run_command`), detectado via pré-voo/introspecção de capacidades do harness ou no primeiro retorno `blocked` do worker por impossibilidade de gravar `spec.md`/`plan.md`/`tests.md` ou executar as ações mínimas do papel.
+- **Quando `define_subagent` (ou override nativo do harness) estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`):**
+  - No **Modo B**, aborte imediatamente a tentativa incompleta; em ambos os modos (**Modo A** e **Modo B**), acione imediatamente `define_subagent` (ou override equivalente por harness) para criar workers dinâmicos sem colisão com o perfil completo do papel:
+    - Etapa 2 Batch (`spec-builder`): `spec-builder-worker` (`EnableWriteTools: true`) carregando integralmente os Steps 1–6 de `spec-builder`, a Auto-Accept Policy, `write_files` restrito a `docs/<ID>-<kebab>/{spec,plan,tests}.md`, a proibição explícita de editar `docs/prd_map_progress.json` ou commitar e a instrução de retorno compacto.
+    - Revisão Pré-Voo (PRD / Spec Gap Analysis): `prd-reviewer-worker` (`EnableWriteTools: false`, leitura pura, `write_files: []`), operando estritamente em modo somente leitura sem shell, com retorno compacto `arquivo:linha`.
+  - Preserve obrigatoriamente `model: inherit` (ou override validado nativamente de modelo e esforço), os campos `model_origin`/`model_requested`/`model_resolved` e `reasoning_origin`/`reasoning_requested`/`reasoning_resolved` propagados ao pacote do worker, janela limpa não bifurcada (`cleanContextParam`), reciclagem de slot por feature/unidade, teto `min(max-workers, available_host_slots)` (padrão `3`) e o contrato completo de `spec-builder`.
+  - **Proibição explícita:** **NÃO** caia nem degrade para execução inline no orquestrador, **NÃO** silencie a rejeição de registro (Modo A) nem a ausência silenciosa de ferramentas (`silent-tool-starvation`, Modo B) e **NÃO** abra mão do paralelismo quando `define_subagent` (ou primitiva dinâmica equivalente) estiver disponível.
+  - **Registro obrigatório em Desvios de Orquestração:** registre imediatamente o desvio `tool-registry-fallback` (mantido formalmente separado de `readonly-shell-elevation`, reservado a workers shell imutáveis sob `readOnlyShellCapability = acoplado-a-write-tools`) no `ledger.json` (quando houver execução rastreada) e no relatório final do batch, exigindo obrigatoriamente `timestamp`, `unit_id` (ex.: `<ID>-SPEC` ou `<ID>-PREFLIGHT`), `type` (`tool-registry-fallback`), `actionability` (`user-action` no Modo A ou quando resolúvel por atualização do bundle; `harness-limitation` no Modo B quando estrutural do carregamento de agentes do host), `reason` (o erro literal retornado pelo host no Modo A ou o diagnóstico de `silent-tool-starvation` no Modo B) e `requeue_opportunity` com o comando completo executável: `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`.
 - **Quando `define_subagent` estiver indisponível (`dynamicSubagentFallback = indisponível`):**
-  - Em **single-project**: registre o bloqueio em **Desvios de Orquestração** (`tool-registry-fallback` + `inline-unit`) e aplique degradação sequencial/inline controlada com ciência das restrições, preservando a validação completa dos três documentos (`spec.md`, `plan.md`, `tests.md`), a rastreabilidade de critérios de aceite e o protocolo de atualização única do roadmap (`docs/prd_map_progress.json`).
+  - Em **single-project**, só aplique degradação sequencial/inline controlada se puder preservar o modelo e o esforço validados, registrando o desvio em **Desvios de Orquestração** (`tool-registry-fallback` + `inline-unit`, contendo obrigatoriamente `unit_id`, `actionability` — `user-action` ou `harness-limitation` —, `reason` e `requeue_opportunity`), com ciência das restrições e preservando a validação completa dos três documentos (`spec.md`, `plan.md`, `tests.md`), a rastreabilidade de critérios de aceite e o protocolo de atualização única do roadmap (`docs/prd_map_progress.json`). Se o par for incompatível com a execução inline, bloqueie o despacho afetado antes da escrita.
   - Em **`mode=solution`**: interrompa imediatamente sem executar inline no chat da solução e retorne `blocked` com handoff estruturado para nova sessão isolada, preservando o isolamento obrigatório do Contrato de execução por solução.
 
 **B.6: Update the roadmap and report**
 
-Wait for all sub-agents. Then, as the single writer, update `specPath` for every feature that succeeded, following the `progress-tracker` write protocol — one lock, one read-modify-write for the whole batch. Report consolidated result (incluindo a seção **Desvios de Orquestração** sempre que `tool-registry-fallback` ou outro desvio tiver ocorrido):
+Wait for all sub-agents. Then, as the single writer, update `specPath` for every feature that succeeded, following the `progress-tracker` write protocol — one lock, one read-modify-write for the whole batch. Report consolidated result (incluindo a seção **Desvios de Orquestração** sempre que `tool-registry-fallback` ou outro desvio tiver ocorrido, exigindo `timestamp`, `unit_id`, `type`, `actionability` — `user-action` | `harness-limitation` —, `reason` e `requeue_opportunity`):
 
 ```
 Batch complete: 3/4 features generated successfully
@@ -468,7 +549,10 @@ Batch complete: 3/4 features generated successfully
 ✓ F12 → docs/F12-administration-panel/
 ✗ F05 → failed: <reason>
 Roadmap updated: specPath set for F04, F07, F12
-Desvios de Orquestração: <nenhum, ou lista com timestamp | tool-registry-fallback | reason | requeue_opportunity>
+Auditoria de spec por feature | --model-plan=<on|off> | discovery_source=<fonte ou n/a>
+<ID> | model_origin=<origem> | model_requested=<pedido> | model_resolved=<resolvido> | model_effective=<efetivo>
+     | reasoning_origin=<origem> | reasoning_requested=<pedido> | reasoning_resolved=<resolvido> | reasoning_effective=<efetivo>
+Desvios de Orquestração: <nenhum, ou lista com timestamp | unit_id | type (ex.: tool-registry-fallback) | actionability (user-action|harness-limitation) | reason | requeue_opportunity>
 ```
 
 Sub-agent failures are isolated — other sub-agents continue. Failed features can be re-run individually.
@@ -513,7 +597,8 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 - Skip interview questions whose answers are already in the PRD, the codebase, or previous specs
 - Apply the PRD → SPEC mapping consistently across all features
 - Preserve the iterative interview style: one question at a time, walk down the decision tree, provide a recommended answer
-- Update `specPath` in the roadmap after saving
+- Atualizar `specPath` após salvar, exclusivamente pelo orquestrador em caso de delegação.
+- Preservar o padrão `inherit` sem escolhas e validar overrides com ou sem `--model-plan`. Registrar modelo e esforço conforme o Step 6.
 
 **Never:**
 - Put actual code in spec (describe structure only)
@@ -528,6 +613,7 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 - Re-ask questions whose answers are observable in the codebase or already stated in the PRD
 - Restrict codebase exploration to the baseline checklist — the baseline is a floor, not a ceiling
 - Generate documents in a language different from the PRD
+- Simular seleção de modelo ou esforço de raciocínio (`reasoning`) escrevendo instruções no texto do prompt do worker, ou substituir silenciosamente um override incompatível (`MP002`/`MP003`) por `inherit`
 
 **Always (Batch Mode):**
 - Validate the same-wave rule before dispatch; reject cross-wave batches
@@ -537,7 +623,8 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 - Run Foundation features sequentially when the codebase is greenfield or Partial Foundation
 - Apply the Auto-Accept Policy inside each sub-agent instead of running the interactive interview
 - Write the roadmap only from the orchestrator, once, after the whole batch returns
-- Diante de erro de registro de ferramentas ao invocar agente pré-declarado (`unknown component: tool "<Nome>" not found in registry`) com `define_subagent` disponível (`dynamicSubagentFallback = disponível (define_subagent)`), acionar imediatamente `define_subagent` (`spec-builder-worker` com `EnableWriteTools: true` no batch; `prd-reviewer-worker` com `EnableWriteTools: false` na Revisão Pré-Voo), preservando `model: inherit` (ou override válido), janela limpa, reciclagem de slot, teto `min(max-workers, available_host_slots)` e registrando `tool-registry-fallback` em **Desvios de Orquestração** (`reason` + `requeue_opportunity`)
+- Bloquear `--model-plan` sem canal interativo (`MP001`). Propagar o pacote de auditoria em B.5 e consolidar o retorno por feature em B.6.
+- Diante de incompatibilidade de ferramentas ao invocar agente pré-declarado — **Modo A** (`unknown component: tool "<Nome>" not found in registry`, `incompatível-claude-tools`) ou **Modo B** (`silent-tool-starvation`: agente pré-declarado sem `tools:` instanciado apenas com `read_file`, sem escrita/shell) — com `define_subagent` (ou override por harness) disponível (`dynamicSubagentFallback = disponível (define_subagent)`), abortar a tentativa incompleta e acionar imediatamente `define_subagent` (`spec-builder-worker` com `EnableWriteTools: true` no batch; `prd-reviewer-worker` com `EnableWriteTools: false`, leitura pura, na Revisão Pré-Voo), preservando `model: inherit` (ou override válido), janela limpa, reciclagem de slot, teto `min(max-workers, available_host_slots)` e registrando `tool-registry-fallback` (separado de `readonly-shell-elevation`) em **Desvios de Orquestração** com `unit_id`, `actionability` (`user-action` | `harness-limitation`), `reason` e `requeue_opportunity` (`python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`)
 
 **Never (Batch Mode):**
 - Mix features from different waves in the same batch
@@ -546,8 +633,9 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 - Cancel running sub-agents because another sub-agent failed
 - Share a single Pattern Discovery across sub-agents — each runs its own
 - Let sub-agents write to `docs/prd_map_progress.json`
-- Cair ou degradar para execução inline, silenciar erro de registro de ferramentas ou abrir mão do paralelismo quando `define_subagent` estiver disponível
+- Cair ou degradar para execução inline, silenciar erro de registro de ferramentas (Modo A) ou ausência silenciosa de ferramentas (`silent-tool-starvation`, Modo B), ou abrir mão do paralelismo quando `define_subagent` (ou primitiva dinâmica equivalente) estiver disponível
 - Executar inline no chat da solução em `mode=solution` quando `define_subagent` estiver indisponível — interrompa imediatamente e devolva `blocked` com handoff estruturado para nova sessão isolada
+- Entrar em espera indefinida quando `--model-plan` for informado em batch/CI/execução não interativa, ou permitir que o `spec-worker` troque/simule seu próprio modelo ou nível de `reasoning` via texto
 
 ---
 
@@ -605,4 +693,12 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 
 **User declines the consolidated plan (responds "no" at B.4):** Abort cleanly. No sub-agents dispatched, no files created, no partial state left behind. User re-invokes the skill with adjusted input.
 
-**Erro de registro de ferramentas ao invocar agente pré-declarado (`unknown component: tool "<Nome>" not found in registry`):** se `define_subagent` estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`), acione imediatamente `define_subagent` para criar `spec-builder-worker` (`EnableWriteTools: true`) no batch ou `prd-reviewer-worker` (`EnableWriteTools: false`) na Revisão Pré-Voo, preservando `model: inherit` (ou override válido), janela limpa, reciclagem de slot, teto `min(max-workers, available_host_slots)` e o contrato completo de `spec-builder`, registrando `tool-registry-fallback` em **Desvios de Orquestração** (`reason` literal e `requeue_opportunity`, ex.: `scripts/antigravity_packaging.py --export-bundle`) — sem degradar para execução inline nem perder paralelismo. Se `define_subagent` estiver indisponível (`dynamicSubagentFallback = indisponível`), em **single-project** registre `tool-registry-fallback` + `inline-unit` e aplique degradação sequencial/inline controlada preservando validação dos documentos, critérios de aceite e protocolo do roadmap; em **`mode=solution`**, interrompa imediatamente sem executar inline no chat da solução e retorne `blocked` com handoff estruturado para nova sessão isolada.
+**Batch com canal interativo:** a seleção de `--model-plan` precede a confirmação de B.4. Sem canal interativo, a flag exige o bloqueio imediato `MP001`, mesmo com overrides. Sem a flag, aplique os overrides válidos sem abrir o seletor.
+
+**Modelo ou nível de `reasoning` incompatível (`MP002` / `MP003`):** bloqueie o despacho afetado antes de gravar artefatos ou atualizar `specPath`, informando papel afetado, valor solicitado, motivo objetivo e alternativas reais suportadas pelo harness — nunca simule por texto no prompt nem substitua silenciosamente por `inherit`.
+
+**Harness sem controle nativo de `reasoning` (`MP004`):** informe a limitação e registre `reasoning_effective: "não suportado pelo host"`. Se o nível solicitado diferir de `inherit`, bloqueie até confirmação explícita de prosseguir sem esse controle ou ajuste para `inherit`. Sem canal de confirmação, retorne `blocked` imediatamente.
+
+**Catálogo apenas informativo (`MP005`):** quando Níveis 1 e 2 não retornarem catálogo consultável, apresente a matriz de referência explicitamente marcada como informativa (sem presumir acesso da conta) e bloqueie override não verificável até confirmação explícita ou ajuste pelo usuário. Sem canal de confirmação, retorne `blocked` imediatamente.
+
+**Incompatibilidade de ferramentas ao invocar agente pré-declarado — Modo A (`unknown component: tool "<Nome>" not found in registry`, `incompatível-claude-tools`) ou Modo B (`silent-tool-starvation`: agente pré-declarado sem `tools:` instanciado apenas com `read_file`, sem escrita/shell):** se `define_subagent` (ou override nativo do harness) estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`), aborte a tentativa incompleta e acione imediatamente `define_subagent` para criar `spec-builder-worker` (`EnableWriteTools: true`) no batch ou `prd-reviewer-worker` (`EnableWriteTools: false`, leitura pura) na Revisão Pré-Voo, preservando `model: inherit` (ou override válido), janela limpa, reciclagem de slot, teto `min(max-workers, available_host_slots)` e o contrato completo de `spec-builder`, registrando `tool-registry-fallback` (formalmente separado de `readonly-shell-elevation`) em **Desvios de Orquestração** com `unit_id`, `actionability` (`user-action` no Modo A / bundle desatualizado ou `harness-limitation` no Modo B estrutural), `reason` literal/diagnóstico e `requeue_opportunity` (`python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`) — sem degradar para execução inline nem perder paralelismo. Se `define_subagent` estiver indisponível (`dynamicSubagentFallback = indisponível`), em **single-project**, só aplique degradação sequencial/inline controlada se puder preservar o modelo e o esforço validados, registrando o desvio em **Desvios de Orquestração** como `tool-registry-fallback` + `inline-unit` (com `unit_id`, `actionability`, `reason` e `requeue_opportunity`) e preservando validação dos documentos, critérios de aceite e protocolo do roadmap. Se o par for incompatível com a execução inline, bloqueie o despacho afetado antes da escrita. Em **`mode=solution`**, interrompa imediatamente sem executar inline no chat da solução e retorne `blocked` com handoff estruturado para nova sessão isolada.

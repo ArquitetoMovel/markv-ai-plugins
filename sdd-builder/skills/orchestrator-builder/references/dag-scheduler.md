@@ -58,12 +58,28 @@ e `Dev` do pipeline contínuo.
   serializa operações Git (`git worktree add/remove`, `git merge`, `git commit`,
   `git branch`), atualiza `docs/prd_map_progress.json` sob lock POSIX e mantém `ledger.json`
   e `checkpoint.md`. Nunca executa unidades inline para contornar slots ocupados.
-- **Fallback determinístico via `define_subagent`:** se o host rejeitar o conjunto de
-  ferramentas de um agente pré-declarado (`unknown component: tool "<Nome>" not found in
-  registry`), aplica-se integralmente o Protocolo Oficial de Fallback via `define_subagent`
-  descrito em [parallel-execution.md](../../feature-builder/references/parallel-execution.md),
-  registrando `tool-registry-fallback` em `ledger.json` sem degradar para inline nem perder
-  paralelismo.
+- **Modelo e `reasoning` por papel:** use a política validada no pré-voo conforme a
+  Seção 6 de [model-selection.md](../../feature-builder/references/model-selection.md).
+  `spec-worker` usa o papel `spec`, cada `work-unit` usa seu próprio papel. Aplique o par
+  nativamente e envie `model_origin`, `model_requested`, `model_resolved`,
+  `reasoning_origin`, `reasoning_requested` e `reasoning_resolved`. O worker devolve
+  também `model_effective` e `reasoning_effective`, sem trocar ou simular valores.
+- **Fallback determinístico via `define_subagent` e adaptação por harness:** ao detectar
+  **Modo A** (rejeição explícita no registro: `unknown component: tool "<Nome>" not found
+  in registry`, `subagentToolRegistry = incompatível-claude-tools`) ou **Modo B** (ausência
+  silenciosa de ferramentas requeridas pelo papel: `subagentToolRegistry =
+  silent-tool-starvation`, ex.: agente pré-declarado sem `tools:` instanciado apenas com
+  `read_file`), aplica-se integralmente o protocolo de
+  [parallel-execution.md](../../feature-builder/references/parallel-execution.md) usando os
+  workers dinâmicos sem colisão (`spec-builder-worker`, `<stack>-specialist-worker`,
+  `test-author-worker`, `prd-reviewer-worker`, `diagnostic-readonly-worker`,
+  `test-runner-worker`, `diagnostic-shell-worker`) conforme `harnessToolProfile` e
+  `readOnlyShellCapability` (`desacoplado` | `acoplado-a-write-tools` | `indisponível`),
+  registrando `tool-registry-fallback` e, quando `acoplado-a-write-tools` exigir
+  `EnableWriteTools: true` em unidade shell `write_files: []` sob auditoria pré/pós-unidade
+  do working tree, `readonly-shell-elevation` (`unit_id`, `actionability:
+  "harness-limitation"`) em `ledger.json` — sem degradar para inline nem perder paralelismo
+  quando `define_subagent` estiver disponível.
 
 ---
 
@@ -255,6 +271,16 @@ estado do roadmap.
 - Ocorre quando `Fx` esgota o limite de retries (padrão `3`) em qualquer fase de `dev`,
   encontra conflito/falha irrecuperável em `integrating`, ou mantém regressão /
   `missing-from-spec` não resolvida no Passo 8 (`verifying`).
+- **Violação detectada pela auditoria pré/pós-unidade do working tree (`readOnlyShellCapability = acoplado-a-write-tools`):**
+  quando uma unidade `write_files: []` (`test-runner-worker` ou `diagnostic-shell-worker`)
+  cria, modifica ou remove qualquer arquivo no working tree (comparação pré/pós de
+  `git status --porcelain=v1` + checksum/stat, excluindo `<git-common-dir>/sdd-runs/<run-id>/artifacts/`),
+  o orquestrador **invalida imediatamente a unidade como `failed`** (mesmo que o worker
+  tenha reportado sucesso), registra os caminhos violadores e o desvio
+  `readonly-shell-elevation` (`unit_id`, `actionability: "harness-limitation"`) no
+  `ledger.json`, **bloqueia a aprovação da fase** (isolada ao ramo da feature `Fx` no DAG,
+  sem impactar ramos independentes) e exige reconciliação segura preservando diffs
+  preexistentes — **nunca** executando `git reset --hard` cego.
 - **Efeito no roadmap (`docs/prd_map_progress.json`):** mantém `status: "in-progress"` com
   o motivo técnico objetivo gravado em `note`. **Nunca** promove a feature para `done`.
 - **Efeito no workspace e DAG:** preserva o worktree com eventuais alterações não
@@ -301,16 +327,36 @@ quando não há `.git`). Nunca adicione nada desse diretório ao stage Git.
 
 ### 6.1 Campos Aditivos Retrocompatíveis de `ledger.json`
 
-Para suportar o pipeline contínuo mantendo 100% de compatibilidade com ledgers gerados no
-modo tradicional do `feature-builder`, três campos aditivos são introduzidos:
+O pipeline contínuo estende o ledger de [wave-execution.md](../../feature-builder/references/wave-execution.md)
+com campos aditivos. Registre a política dos seis papéis em `model_plan.roles` quando
+houver planejamento ou overrides, inclusive sem a flag (`enabled: false`). Em cada
+tentativa de `spec` ou `dev`, registre os seis campos do pacote e os dois efetivos
+em `units[]`, mesmo com herança padrão.
 
 | Local em `ledger.json` | Campo | Valores válidos | Semântica e Retrocompatibilidade |
 | --- | --- | --- | --- |
 | Raiz | `pipeline_mode` | `"continuous-spec-dev"` \| `"wave-dev-only"` | Identifica o modo do scheduler. Se ausente em ledger legado, assume-se `"wave-dev-only"`. |
 | Raiz | `feature_states` | Objeto `{ "<Fxx>": { "state", "depends_on", "spec_commit", "worktree", "blocked_reason" } }` | Fotografia viva dos 8 estados do DAG por feature. Opcional em ledgers `"wave-dev-only"`; obrigatório em `"continuous-spec-dev"`. |
+| Raiz (opcional) | `model_plan` | Objeto com `enabled` (booleano), `harness`, `discovery_source` (`session` \| `cli-local-config` \| `informative-reference` \| `null`) e `roles` | `enabled` indica uso de `--model-plan`. A ausência do bloco equivale a `{"enabled": false, "harness": null, "discovery_source": null, "roles": {}}`. |
 | `units[]` | `stage` | `"spec"` \| `"dev"` | Distingue unidades da etapa de especificação (`spec-worker`) das unidades de implementação/testes/integração. Se ausente em ledger legado, assume-se `"dev"`. |
+| `units[]` | `reasoning_origin` | `"explicit"` \| `"preference"` \| `"default"` | Origem da configuração de esforço de raciocínio (`reasoning`) da unidade. Se ausente em ledger legado, assume-se `"default"`. |
+| `units[]` | `reasoning_requested` | String não vazia (ex.: `"inherit"`, `"High"`, `"XHigh"`) | Nível de `reasoning` solicitado para o papel. Se ausente em ledger legado, assume-se `"inherit"`. |
+| `units[]` | `reasoning_resolved` | String não vazia (nível real do host, `"inherit"` ou `"não suportado pelo host"`) | Nível de `reasoning` resolvido contra o mecanismo real do harness. Se ausente em ledger legado, assume-se `"inherit"`. |
+| `units[]` | `reasoning_effective` | String não vazia (nível informado pelo host, `"não suportado pelo host"` ou `"não informado pelo host"`) | Nível de `reasoning` efetivamente aplicado pelo host; nunca inferido de texto de prompt. Se ausente em ledger legado, assume-se `"não informado pelo host"`. |
 
-Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-spec-dev"`:
+Em `capabilities`, o `ledger.json` registra obrigatoriamente `harnessToolProfile`,
+`readOnlyShellCapability` (`"desacoplado"` | `"acoplado-a-write-tools"` | `"indisponível"`)
+e `subagentToolRegistry` (`"nativo-compatível"` | `"incompatível-claude-tools"` |
+`"silent-tool-starvation"` | `"não-aplicável"`). Em `orchestration_deviations[]`, cada
+registro inclui `unit_id` e `actionability` (`"user-action"` | `"harness-limitation"`),
+separando formalmente `"readonly-shell-elevation"` de `"tool-registry-fallback"` e usando o
+comando executável completo
+`python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`
+em `requeue_opportunity` quando aplicável ao bundle Antigravity.
+
+No exemplo de `ledger.json` em modo `"continuous-spec-dev"`, o perfil de `implementation`
+não controla o esforço. O usuário confirmou prosseguir sem esse controle (`MP004`).
+O pedido `Medium` permanece no histórico.
 
 ```json
 {
@@ -321,13 +367,70 @@ Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-sp
   "started_at": "2026-12-18T01:30:00Z",
   "updated_at": "2026-12-18T01:52:00Z",
   "capabilities": {
-    "harness": "Antigravity CLI",
+    "harness": "Antigravity Agy CLI",
+    "harnessToolProfile": "antigravity-agy-cli",
+    "readOnlyShellCapability": "acoplado-a-write-tools",
     "workerSlotCap": 3,
     "cleanContextParam": "fork_turns=none",
     "contextTelemetry": "exposto",
     "sessionRollover": "handoff manual",
-    "subagentToolRegistry": "incompatível-claude-tools",
+    "subagentToolRegistry": "silent-tool-starvation",
     "dynamicSubagentFallback": "disponível (define_subagent)"
+  },
+  "model_plan": {
+    "enabled": true,
+    "harness": "Antigravity Agy CLI",
+    "discovery_source": "session",
+    "roles": {
+      "spec": {
+        "model_origin": "explicit",
+        "model_requested": "Opus 5.5",
+        "model_resolved": "Opus 5.5",
+        "reasoning_origin": "explicit",
+        "reasoning_requested": "High",
+        "reasoning_resolved": "High"
+      },
+      "implementation": {
+        "model_origin": "explicit",
+        "model_requested": "Gemini 4 Neon",
+        "model_resolved": "Gemini 4 Neon",
+        "reasoning_origin": "explicit",
+        "reasoning_requested": "Medium",
+        "reasoning_resolved": "não suportado pelo host"
+      },
+      "integration": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-authoring": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "test-execution": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      },
+      "diagnostic": {
+        "model_origin": "default",
+        "model_requested": "inherit",
+        "model_resolved": "inherit",
+        "reasoning_origin": "default",
+        "reasoning_requested": "inherit",
+        "reasoning_resolved": "inherit"
+      }
+    }
   },
   "feature_states": {
     "F01": {
@@ -371,10 +474,14 @@ Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-sp
       "base_commit": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
       "tested_commit": null,
       "attempt": 1,
-      "model_origin": "default",
-      "model_requested": "inherit",
-      "model_resolved": "inherit",
-      "model_effective": "não informado pelo host",
+      "model_origin": "explicit",
+      "model_requested": "Opus 5.5",
+      "model_resolved": "Opus 5.5",
+      "model_effective": "Opus 5.5",
+      "reasoning_origin": "explicit",
+      "reasoning_requested": "High",
+      "reasoning_resolved": "High",
+      "reasoning_effective": "High",
       "context_free_pct": 82,
       "artifact_path": null,
       "status": "completed",
@@ -392,10 +499,14 @@ Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-sp
       "base_commit": "2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c",
       "tested_commit": null,
       "attempt": 1,
-      "model_origin": "default",
-      "model_requested": "inherit",
-      "model_resolved": "inherit",
+      "model_origin": "explicit",
+      "model_requested": "Gemini 4 Neon",
+      "model_resolved": "Gemini 4 Neon",
       "model_effective": "não informado pelo host",
+      "reasoning_origin": "explicit",
+      "reasoning_requested": "Medium",
+      "reasoning_resolved": "não suportado pelo host",
+      "reasoning_effective": "não suportado pelo host",
       "context_free_pct": 74,
       "artifact_path": null,
       "status": "running",
@@ -413,10 +524,14 @@ Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-sp
       "base_commit": "2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c",
       "tested_commit": null,
       "attempt": 1,
-      "model_origin": "default",
-      "model_requested": "inherit",
-      "model_resolved": "inherit",
+      "model_origin": "explicit",
+      "model_requested": "Opus 5.5",
+      "model_resolved": "Opus 5.5",
       "model_effective": "não informado pelo host",
+      "reasoning_origin": "explicit",
+      "reasoning_requested": "High",
+      "reasoning_resolved": "High",
+      "reasoning_effective": "não informado pelo host",
       "context_free_pct": 74,
       "artifact_path": null,
       "status": "running",
@@ -429,8 +544,17 @@ Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-sp
       "timestamp": "2026-12-18T01:35:05Z",
       "type": "tool-registry-fallback",
       "unit_id": "F02-SPEC-U1",
+      "actionability": "user-action",
       "reason": "unknown component: tool \"Read\" not found in registry",
-      "requeue_opportunity": "atualizar bundle Antigravity via scripts/antigravity_packaging.py --export-bundle"
+      "requeue_opportunity": "python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force"
+    },
+    {
+      "timestamp": "2026-12-18T01:48:10Z",
+      "type": "readonly-shell-elevation",
+      "unit_id": "F02-P1-U3",
+      "actionability": "harness-limitation",
+      "reason": "readOnlyShellCapability=acoplado-a-write-tools exigiu EnableWriteTools=true em test-runner-worker (write_files=[]); auditoria pré/pós-unidade do working tree aprovada sem mutações",
+      "requeue_opportunity": "migrar test-runner-worker para EnableWriteTools=false quando o harness expuser readOnlyShellCapability=desacoplado"
     }
   ]
 }
@@ -438,9 +562,9 @@ Exemplo completo e estritamente válido de `ledger.json` em modo `"continuous-sp
 
 ### 6.2 Template Estendido de `checkpoint.md`
 
-O `checkpoint.md` preserva integralmente as seções de `wave-execution.md` e estende a
-tabela `## Features e Worktrees` com as colunas **`Estado DAG`** e **`Spec Commit`** (além
-de registrar `Stage` no quadro de unidades):
+Preserve as seções de `wave-execution.md`. Registre uma linha de política por papel
+(`spec`, `implementation`, `integration`, `test-authoring`, `test-execution`, `diagnostic`).
+Indique o último efetivo de cada papel e mantenha o histórico por tentativa no ledger.
 
 ```markdown
 # SDD Run Checkpoint — <run-id>
@@ -449,8 +573,10 @@ de registrar `Stage` no quadro de unidades):
 - **Modo do pipeline:** continuous-spec-dev
 - **Branch de integração:** <branch> | **HEAD SHA:** <sha>
 - **Folga de contexto:** <XX% livre ou heurística: N unidades>
-- **Harness / Capacidades:** <harness, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover, subagentToolRegistry, dynamicSubagentFallback>
-- **Política de modelos:** spec=<origem/solicitado/resolvido>, programação=<origem/solicitado/resolvido>, testes=<origem/solicitado/resolvido>
+- **Harness / Capacidades:** <harness, harnessToolProfile, readOnlyShellCapability, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover, subagentToolRegistry, dynamicSubagentFallback>
+- **Política de modelos e reasoning (--model-plan: on|off)**, fonte `<session|cli-local-config|informative-reference|null>`
+  - `<papel>` — `modelo=<model_origin/model_requested/model_resolved/model_effective>` | `reasoning=<reasoning_origin/reasoning_requested/reasoning_resolved/reasoning_effective>`
+  - Se o host omitir um efetivo, use `não informado pelo host`. Sem controle nativo de esforço, use `não suportado pelo host` em `reasoning_effective`.
 
 ## Features e Worktrees
 | Feature | Estado DAG | Status Roadmap | Spec Commit | Worktree / Branch | Base Commit | Último Commit | Próxima Ação |
@@ -467,7 +593,7 @@ de registrar `Stage` no quadro de unidades):
 - <decisão curta>
 
 ## Desvios de Orquestração Registrados
-- <timestamp> | <tipo> | <motivo> | <próxima oportunidade de reenfileiramento>
+- <timestamp> | <unit_id> | <tipo: tool-registry-fallback|readonly-shell-elevation|...> | <actionability: user-action|harness-limitation> | <motivo> | <requeue_opportunity>
 
 ## Trabalho Pendente (Ordem Exata de Retomada)
 1. <próximo passo concreto>
@@ -510,7 +636,12 @@ verdade antes de despachar o primeiro worker:
 4. Histórico da branch principal (`git rev-parse HEAD`, `git log`, branches `sdd/<run-id>/*`).
 5. `docs/prd_map_progress.json` (estado canônico do roadmap e `specPath`).
 
-Regras determinísticas por cenário de retomada:
+Antes de qualquer escrita ou despacho, restaure a política de `model_plan.roles` e do
+checkpoint, inclusive overrides sem a flag. Revalide os pares no harness atual sem
+reabrir a coleta nem converter valores efetivos em preferências. Aplique os padrões
+da Seção 6.1 aos campos ausentes em ledgers legados.
+
+Regras determinísticas por cenário de retomada.
 
 1. **Retomada após rollover limpo (≤ 20% de contexto livre):**
    - Features já em `done` no roadmap e presentes no `HEAD` da branch de integração são

@@ -31,6 +31,22 @@ Você é o orquestrador do plugin `sdd-builder-plugin`. Sua função é levar o 
 
 Você diagnostica, roteia, acompanha e reporta. PRD e specs pertencem às etapas responsáveis. Quando assumir a etapa 3 inline por limitação de delegação do host, execute o contrato de `feature-builder`, incluindo implementação e roadmap quando necessário.
 
+## Planejamento de modelos na entrada
+
+`--model-plan` é opt-in, desativado por padrão. Sem a flag, mantenha
+`implementation-model=inherit`, `test-model=inherit` e `reasoning=inherit` sem seletor,
+sem perguntas obrigatórias e sem bloqueio por padrão. Valide overrides e preferências
+aceitas mesmo sem a flag.
+
+Com `--model-plan` em execução não interativa (CI, headless ou batch sem canal de
+pergunta), mesmo com overrides, retorne imediatamente `blocked` (`MP001`) antes de
+qualquer entrevista ou despacho, sem espera indefinida, sem criar ou editar arquivos
+e sem marcar `in-progress` ou alterar o roadmap. Siga a seção 6.5 de
+`skills/feature-builder/references/model-selection.md`. Inclua harness, fonte e opções
+já descobertas e mostre como reexecutar sem a flag com overrides explícitos por papel
+e grupo (`spec-model=<ID> spec-reasoning=<nível>`, `implementation-model=<ID> test-model=<ID>`,
+`reasoning=<nível>` e demais `*-reasoning`).
+
 ## Roteamento de solução (antes do diagnóstico local)
 
 Aplique a skill `solution-builder` antes de procurar um PRD local quando houver pedido
@@ -124,9 +140,22 @@ Invoque o subagente com a ferramenta `Task`, informando sempre:
 - O caminho absoluto do PRD e do roadmap
 - O escopo exato da tarefa (qual feature, qual onda)
 - A instrução de reportar de volta os caminhos gerados
-- As preferências do usuário sem perda: na etapa 3, encaminhe `execution`, `max-workers`, `implementation-model`, `test-model`, `worktrees`, `save-run-report`, escolhas já aceitas e os demais overrides
+- As preferências aceitas e opções da etapa, incluindo `execution`, `max-workers`, `worktrees` e `save-run-report`
 
-No modo single-project, na etapa 3, apresente o plano com `inherit` nos papéis sem preferência e prossiga sem confirmação. Preserve overrides e preferências já aceitos; consulte catálogo somente quando necessário. Se houver incompatibilidade sem fallback autorizado e o subagente não puder interagir, resolva-a na sessão principal. Sem interação, retorne bloqueio claro apenas para essa incompatibilidade.
+Encaminhe `--model-plan` e todos os overrides de modelo e `reasoning` por papel ou
+grupo, sem perda, a `sdd-spec-builder`, `sdd-feature-builder` ou `orchestrator-builder`
+conforme a rota. Com a flag, conduza a seleção uma única vez na sessão que pode
+interagir com o usuário, seguindo a seção 6 de `model-selection.md` antes de iniciar
+`spec`, editar arquivos ou marcar `in-progress`. Se o delegado não puder perguntar,
+resolva a seleção na sessão principal e encaminhe o plano validado em vez da flag.
+Reutilize esse plano nos despachos seguintes. Nos pacotes de `spec-worker` e `work-unit`,
+envie origem, pedido e resolução de cada campo de modelo e esforço, sem reabrir o seletor.
+
+Com ou sem a flag, valide cada par no mecanismo real do harness. Preserve o modelo e
+o esforço do orquestrador principal. Nunca simule escolhas no texto do prompt. Bloqueie
+o despacho incompatível sem fallback autorizado e informe papel, pedido, motivo
+e alternativas reais na sessão principal. Com escolhas válidas, apresente o Plano
+Inicial da etapa 3 e prossiga sem confirmação adicional.
 
 No modo single-project, antes de delegar a etapa 3, confira se o host permite que `sdd-feature-builder` despache seus workers. Se não permitir delegação aninhada ou o usuário tiver pedido execução sem subagentes, aplique a skill `feature-builder` na sessão atual, assumindo o papel de único escritor da etapa. Despache workers diretamente somente quando a delegação estiver disponível e permitida; sem subagentes, execute os papéis inline. Não crie dois orquestradores concorrentes.
 
@@ -142,16 +171,25 @@ Use a ferramenta de delegação disponível no host, `Task` ou equivalente.
 
 ### Fallback determinístico de registro de ferramentas (`define_subagent`)
 
-Ao invocar um agente pré-declarado e o host retornar erro de registro de ferramentas no padrão `unknown component: tool "<Nome>" not found in registry` (ou `unknown component: tool ... not found in registry`), acione imediatamente o protocolo determinístico de fallback via `define_subagent` quando disponível:
+Ao detectar as capacidades do harness (`harnessToolProfile`, `readOnlyShellCapability`: `desacoplado` | `acoplado-a-write-tools` | `indisponível` e `subagentToolRegistry`), trate determinísticamente os dois modos de incompatibilidade em runtime ao invocar agentes pré-declarados:
 
-- Configure `EnableWriteTools` estritamente por papel: `true` para `spec-builder-worker`, `<stack>-specialist-worker` (`implementation`/`integration`) e `test-authoring`; `false` para `prd-reviewer-worker`, `diagnostic-worker` e `test-execution` (com `write_files: []`).
+- **Modo A (`subagentToolRegistry = incompatível-claude-tools`):** erro explícito de registro no padrão `unknown component: tool "<Nome>" not found in registry` (ou `unknown component: tool ... not found in registry`).
+- **Modo B (`subagentToolRegistry = silent-tool-starvation`):** ausência silenciosa de ferramentas requeridas pelo papel (por exemplo, agente pré-declarado sem `tools:` instanciado apenas com `read_file`, sem `write_file`/`edit_file`/`run_command`), detectada em pré-voo ou por retorno `blocked` do worker acusando falta de ferramenta necessária.
+
+Em ambos os modos, aborte imediatamente a tentativa incompleta e acione o protocolo determinístico de fallback via `define_subagent` (ou override por harness equivalente) quando disponível:
+
+- Configure workers dinâmicos sem colisão e `EnableWriteTools` estritamente por categoria de papel:
+  - **Escritores (`EnableWriteTools: true`):** `spec-builder-worker`, `<stack>-specialist-worker` (`implementation`/`integration`) e `test-author-worker` (exclusivo para `test-authoring`).
+  - **Leitura pura (`EnableWriteTools: false`, `write_files: []`):** `prd-reviewer-worker` e `diagnostic-readonly-worker` (inspeção somente leitura sem shell).
+  - **Execução shell imutável (`write_files: []`):** `test-runner-worker` (exclusivo para `test-execution`) e `diagnostic-shell-worker` (exclusivo para `diagnostic` com comandos CLI), usando `EnableWriteTools: false` quando `readOnlyShellCapability = desacoplado` ou `EnableWriteTools: true` quando `readOnlyShellCapability = acoplado-a-write-tools`.
+- Sempre que `readOnlyShellCapability = acoplado-a-write-tools` em unidades `write_files: []` (`test-runner-worker` e `diagnostic-shell-worker`), execute auditoria pré/pós-unidade do working tree (`git status --porcelain=v1` + checksum/stat, excluindo o diretório externo de artefatos da Camada 1). Qualquer arquivo criado, modificado ou removido no working tree invalida imediatamente a unidade como `failed` e bloqueia a aprovação da fase (sem `git reset --hard` cego).
 - Preserve `model: inherit` (ou override válido já resolvido), janela limpa não bifurcada (`cleanContextParam`), reciclagem de slots ao concluir cada unidade e limite de concorrência `min(max-workers, workerSlotCap)`.
-- Registre obrigatoriamente `tool-registry-fallback` em **Desvios de Orquestração** (e no ledger da execução quando aplicável).
-- **Proibição explícita:** NÃO degrade para execução inline quando `define_subagent` estiver disponível no host.
+- Registre obrigatoriamente `tool-registry-fallback` e `readonly-shell-elevation` em **Desvios de Orquestração** (e no ledger da execução quando aplicável), separando cada desvio com `unit_id` e `actionability` (`user-action` | `harness-limitation`): `tool-registry-fallback` com `requeue_opportunity` executável completo (`python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`) e `readonly-shell-elevation` com `actionability: harness-limitation` quando `readOnlyShellCapability = acoplado-a-write-tools`.
+- **Proibição explícita:** NÃO degrade para execução inline quando `define_subagent` (ou override dinâmico do harness) estiver disponível no host.
 
-Quando `define_subagent` estiver indisponível e os agentes pré-declarados não resolverem no host:
+Quando `define_subagent` estiver indisponível e os agentes pré-declarados não resolverem no host, ou quando `readOnlyShellCapability = indisponível`:
 
-- Em **single-project**: admite-se degradação sequencial/inline controlada com registro obrigatório em **Desvios de Orquestração** (na etapa 3, aplicando `feature-builder` inline com os mesmos parâmetros; nas demais etapas, sem ferramenta equivalente, instruindo o usuário a invocar o agente correspondente manualmente ou seguindo degradação sequencial explícita).
+- Em **single-project**: admite-se degradação sequencial/inline controlada com registro obrigatório em **Desvios de Orquestração** (`unit_id` e `actionability`: `user-action` | `harness-limitation`; na etapa 3, aplicando `feature-builder` inline com os mesmos parâmetros; nas demais etapas, sem ferramenta equivalente, instruindo o usuário a invocar o agente correspondente manualmente ou seguindo degradação sequencial explícita).
 - Em **`mode=solution`**: retorno obrigatório `blocked` com handoff estruturado para nova sessão isolada externa — nunca execute inline no chat da solução.
 
 ## Regras de conduta
