@@ -255,7 +255,7 @@ consulta os modelos e níveis de `reasoning` **estritamente nesta ordem**:
 | **Antigravity Agy CLI** | `antigravity-agy-cli` | `Gemini 4 Neon`, `Hydrogen`, `Helium`, `Opus 5.5` | `Low`, `Medium`, `High`, `XHigh` | Schema/enum das ferramentas da sessão (`define_subagent` / `invoke_subagent` / catálogo da CLI local) |
 | **Codex** | `codex-native` | `GPT Astra 6.3`, `GPT Sol 6.2` | `reasoning` effort (`low`, `medium`, `high`, `xhigh` conforme catálogo da sessão) | Schema/enum das ferramentas da sessão e configuração local documentada do Codex (sem credenciais) |
 | **Claude Code** | `claude-code-native` | `Opus 5.5`, `Sonnet 5.5` | Níveis de effort / thinking expostos pelo harness | Schema da ferramenta `Task`/subagentes e configuração local documentada do Claude Code |
-| **OpenCode (2.2.6)** | `opencode-adapter` | `providerID/modelID` obtidos dinamicamente via `sdd_models` (sem lista fixa hardcoded) | Parâmetros de variant / `reasoning` suportados pelo provedor no catálogo da sessão | Ferramenta local `sdd_models` (`ctx.model.list()` e `ctx.model.default()`) |
+| **OpenCode (2.2.6)** | `opencode-adapter` | `providerID/modelID` obtidos dinamicamente via `sdd_models` | `sdd_dispatch` aceita `model` e não expõe `reasoning` nem `variant`. Nível explícito diferente de `inherit` aciona `MP004`. | Schema de `sdd_dispatch` e ferramenta local `sdd_models` (`ctx.model.list()` e `ctx.model.default()`) |
 | **Pi** | `pi-native` | Catálogo dinâmico e famílias de modelos expostas pela sessão Pi | Níveis de `reasoning` expostos dinamicamente pela sessão Pi | Schema das ferramentas da sessão e configuração local documentada do Pi |
 | **Agent do Grok Build (antigo Cursor)** | `grok-build-cursor-native` | Catálogo de modelos e famílias expostas pelo ambiente Grok Build / Cursor | Níveis de `reasoning` / thinking expostos pelo ambiente Grok Build / Cursor | Schema de subagentes da sessão e configuração local documentada do Grok Build / Cursor |
 
@@ -342,11 +342,19 @@ propaga no Pacote Autocontido (`work-unit` e `spec-worker`) e persiste no Plano 
 
 ## OpenCode 2.2.6
 
-Com o adaptador `opencode-sdd-builder`, `sdd_dispatch` usa `inherit` por padrão quando
-`model` é omitido. Para overrides, consulte `sdd_models` e use `providerID/modelID` exato.
-A sessão filha nasce sempre limpa (`cleanContextParam`: sessão isolada `sdd_dispatch` sem
-histórico pai), herda o modelo da sessão pai ou o padrão do host quando o pai não o expõe,
-e retorna apenas a resposta final limitada (em vez de despejar todo o histórico da sessão).
+Com o adaptador `opencode-sdd-builder`, `sdd_dispatch` usa `inherit` quando `model` é
+omitido. Nesse caso, a sessão filha herda o modelo da sessão pai ou o padrão do host
+quando o pai não o expõe. Para overrides, consulte `sdd_models` e use `providerID/modelID` exato.
+
+Mesmo que `sdd_models` liste capacidades do provedor, `sdd_dispatch` não expõe
+`reasoning` nem `variant`. Registre `reasoning_effective: "não suportado pelo host"`
+e siga com `reasoning=inherit` por padrão, sem pedir confirmação. Se o usuário solicitar
+um nível explícito diferente de `inherit`, aplique `MP004` e bloqueie o despacho afetado
+até que ele confirme prosseguir sem esse controle ou ajuste o pedido para `inherit`.
+Nunca simule o nível no prompt.
+
+A sessão filha nasce sempre limpa (`cleanContextParam` corresponde à sessão isolada de
+`sdd_dispatch` sem histórico pai) e retorna apenas a resposta final limitada.
 O retorno distingue solicitado/resolvido/efetivo. O coordenador mantém seu modelo.
 O adaptador serializa Git por worktree (`gitRoot`) ou por repositório (`--git-common-dir`
 para operações compartilhadas) e limita três slots globais de worker, sem delegação

@@ -2,7 +2,7 @@
 
 Plugin de desenvolvimento orientado a spec (SDD), com fluxo de implementação independente do provedor de LLM. A escolha de modelos e o perfil de ferramentas se adaptam em runtime aos **6 harnesses executores** suportados — **Antigravity Agy CLI**, **Codex**, **Claude Code**, **OpenCode 2.2.6**, **Pi** e **Agent do Grok Build (antigo Cursor)** — sobre os **5 empacotamentos físicos existentes** (**Claude Code**, **Cursor / Agent do Grok Build**, **GitHub Copilot CLI**, **OpenCode 2.2.6** e **Antigravity CLI**) e exatamente **13 agentes sincronizados** (sem 14º agente nem diretórios físicos extras para Codex ou Pi). Os manifests de distribuição atendem Claude Code, Cursor, GitHub Copilot CLI e Antigravity CLI (com perfis dedicados em `antigravity-agents/` e utilitário determinístico de sincronização, instalação atômica e auditoria), enquanto a adaptação [OpenCode 2.2.6](opencode/README.md) inclui pacote TypeScript, instalador por projeto e distribuição npm preparada.
 
-Ele conduz o produto do zero até as features implementadas em três etapas encadeadas: PRD com roadmap, specs técnicas por feature e implementação por unidades independentes, com especialistas por tecnologia, herança de modelos por padrão e overrides opcionais para programação e testes por harness. O roadmap `docs/prd_map_progress.json` é a fonte única de verdade sobre o progresso e amarra as três etapas.
+Ele conduz o produto do zero até as features implementadas em três etapas encadeadas: PRD com roadmap, specs técnicas por feature e implementação por unidades independentes, com especialistas por tecnologia, herança por padrão e seleção opcional de modelo e esforço de raciocínio por papel com `--model-plan`. O roadmap `docs/prd_map_progress.json` é a fonte única de verdade sobre o progresso e amarra as três etapas.
 
 Na versão **1.7.0**, o plugin passa a suportar **Antigravity CLI** como 5º empacotamento físico (com `.antigravity-plugin/plugin.json`, perfis dedicados em `antigravity-agents/` livres de ferramentas Claude Code e o utilitário determinístico `scripts/antigravity_packaging.py` com `--install`, `--check-installed` e exportação atômica via staging temporário + pós-validação), formaliza a camada de adaptação e override em runtime para os **6 harnesses executores** (`harnessToolProfile`, `readOnlyShellCapability`, cobertura dos modos A e B de incompatibilidade — `incompatível-claude-tools` e `silent-tool-starvation` —, tabela de workers dinâmicos sem colisão em `define_subagent`, auditoria pré/pós-unidade do working tree sob `acoplado-a-write-tools` e taxonomia separando `tool-registry-fallback` de `readonly-shell-elevation` com `unit_id` e `actionability`), endurece a validação Apple/Xcode (`-derivedDataPath` compartilhado e pré-checagem macOS `LocalAuthentication` no Passo 4.2) e inclui a **7ª skill compartilhada**, `orchestrator-builder` (`skills/orchestrator-builder/SKILL.md` e `skills/orchestrator-builder/references/dag-scheduler.md`), que compõe um **pipeline contínuo `Spec + Dev` em projeto único** via agendador DAG plano e pool único de workers, preservando exatamente os **13 agentes sincronizados** (sem 14º agente nem diretórios físicos extras para Codex ou Pi) nos **5 empacotamentos físicos** (Claude Code, Cursor / Agent do Grok Build, GitHub Copilot CLI, OpenCode 2.2.6 via `sdd-orchestrator-builder` e Antigravity CLI) e respeitando precedência absoluta de `solution-builder`.
 
@@ -140,6 +140,7 @@ Exemplos:
 | `execution=parallel\|sequential` | `parallel` | `parallel` preenche o pool único com unidades elegíveis; `sequential` limita a 1 worker ativo por vez preservando janelas limpas e barreiras do DAG. |
 | `max-workers=N` | `3` | Limite de workers simultaneamente ativos no pool único (`spec-worker` + `work-unit`). Teto efetivo: `min(max-workers, workerSlotCap)`. |
 | `worktrees=auto\|on\|off` | `auto` | `auto` e `on` isolam cada feature em seu Git worktree; `off` serializa `dev_running` na branch de integração. |
+| `--model-plan` | desativado | Abre o planejamento interativo de modelos e esforço de raciocínio antes da primeira spec. |
 | `implementation-model=inherit\|<ID>` | `inherit` | Modelo dos papéis `spec-worker`, `implementation` e `integration` (inclusive retries e correções). |
 | `test-model=inherit\|<ID>` | `inherit` | Modelo dos papéis `test-authoring`, `test-execution` e `diagnostic` (inclusive Passo 4.2 e Passo 8). |
 | `scope=local-only` | desativado | Autoriza execução local restrita a features independentes quando existe `docs/solutions/<id>/solution.json`, sem tocar em `docs/solutions/`. |
@@ -174,7 +175,7 @@ Os documentos saem no **mesmo idioma do PRD**, lido do campo `lang` do roadmap. 
 
 ### Etapa 3: implementação (`sdd-feature-builder` e especialistas)
 
-Apresenta o plano (incluindo as 8 capacidades detectadas do host: `harnessToolProfile`, `readOnlyShellCapability`, `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry` e `dynamicSubagentFallback`) e inicia com os modelos herdados do host, sem exigir escolha ou confirmação de modelos. Overrides opcionais alteram somente o papel informado. Executa a pré-checagem de ambiente (Passo 4.2), implementa a feature fase a fase — ou múltiplas features/ondas em projeto único via Wave Mode (`worktrees=auto`, barreira de integração e fechamento incremental) — com um commit por fase e atualiza o roadmap ao convergir.
+Apresenta o plano (incluindo as 8 capacidades detectadas do host: `harnessToolProfile`, `readOnlyShellCapability`, `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry` e `dynamicSubagentFallback`) e, por padrão, inicia com os modelos herdados do host, sem exigir escolha ou confirmação de modelos. Overrides opcionais alteram somente os campos e papéis indicados. Executa a pré-checagem de ambiente (Passo 4.2), implementa a feature fase a fase — ou múltiplas features/ondas em projeto único via Wave Mode (`worktrees=auto`, barreira de integração e fechamento incremental) — com um commit por fase e atualiza o roadmap ao convergir.
 
 O agente detecta a stack e despacha o especialista correspondente:
 
@@ -198,26 +199,27 @@ O orquestrador acompanha a folga de contexto (checkpoint durável em ≤30% livr
 
 Antes de alterar código, testes ou roadmap, o `feature-builder` identifica as capacidades
 reais do harness e apresenta fases, unidades, dependências, especialistas, concorrência e
-validações. Programação e testes usam `inherit` por padrão, sem seletores obrigatórios.
-O mesmo modelo pode atender aos dois papéis, e informar somente um override mantém o
-outro herdado. Preferências válidas já aceitas no escopo são preservadas entre fases,
-features, projetos e retomadas; não há reconfirmação de modelos aplicáveis.
+validações. **Sem `--model-plan`**, o fluxo padrão continua sem perguntas obrigatórias
+de modelo ou esforço e sem bloqueio. Na ausência de escolhas, valem
+`implementation-model=inherit`, `test-model=inherit` e `reasoning=inherit`.
+Preferências válidas já aceitas no escopo são preservadas entre fases, features,
+projetos e retomadas, sem reconfirmação.
 
-Não há dupla recomendada universalmente nem redução automática de capacidade para testes.
-Autoria e diagnóstico de testes podem exigir tanto raciocínio quanto implementação.
-Consulte o catálogo apenas para resolver overrides, restrições ou pedido de opções.
+O mesmo modelo pode atender a todos os papéis. Não há redução automática de capacidade
+para testes. Autoria e diagnóstico podem exigir tanto raciocínio quanto implementação.
+Sem a flag, o catálogo só é consultado para resolver overrides, restrições ou pedidos de opções.
 A ausência de catálogo não bloqueia a herança nativa suportada. `inherit` segue a semântica
 do host e não fixa um ID, inclusive em contextos aninhados.
 
-Exemplo sem preferência de modelos, seguido da execução:
+Sem preferências de modelo ou esforço, o Plano Inicial inclui este resumo.
 
 ```text
 Plano: F03 | Execução: parallel | Máximo de workers: 3, conforme capacidade do host
 Fase 1: contratos em sequência.
 Fase 2: implementação e autoria de testes independentes; execução após convergência.
 Fase 3: integração, suíte completa e critérios de aceite.
-Programação: inherit (origem: default).
-Testes: inherit (origem: default).
+Planejamento interativo (--model-plan): desativado
+Programação e testes: modelo=inherit, reasoning=inherit (origem: default).
 Vou iniciar com a herança do host. Overrides por papel são opcionais.
 ```
 
@@ -243,41 +245,120 @@ Pedido comum, sem pergunta de modelos:
 Implemente F03.
 ```
 
-Override de um único papel, com um ID disponível no harness; programação continua herdada:
+Para alterar apenas o grupo de testes, use um ID disponível no harness.
 
 ```text
 Implemente F03 com test-model=<ID-disponível>.
 ```
 
-Override dos dois papéis, que podem usar o mesmo ID:
-
-```text
-Implemente F03 com implementation-model=<ID-disponível> test-model=<ID-disponível>.
-```
-
-Herança explícita ou execução sem subagentes no modo single-project:
+Em projeto único, você também pode pedir herança explícita ou execução sem subagentes.
 
 ```text
 Implemente F03 com execution=sequential implementation-model=inherit test-model=inherit.
 Implemente F03 sem subagentes.
 ```
 
-Aplique overrides pelo mecanismo nativo do host, por chamada ou perfil existente.
-Mencionar o modelo no prompt não troca o LLM. A configuração global e o modelo do
-orquestrador são preservados. Sem seleção por worker, informe a herança efetiva e prossiga
-quando não houver preferência incompatível, respeitando o isolamento obrigatório no
-modo solução.
+### Planejamento interativo de modelos e esforço de raciocínio (`--model-plan`)
 
-Escolha explícita/preferência incompatível ou restrição não atendida exige resolução
-somente se não houver fallback já autorizado. Sem interação, retorne bloqueio claro
-para essa incompatibilidade, sem espera indefinida; padrões válidos executam normalmente.
-Silêncio não autoriza substituir um override. A resolução normal de `inherit`, dentro
-das restrições aplicáveis, não exige nova confirmação.
+Para escolher modelo e esforço de raciocínio (`reasoning`) por papel, inclua
+`--model-plan` no pedido ao `sdd-builder`, `spec-builder`, `feature-builder` ou
+`orchestrator-builder`. A flag é opt-in. Em sessão interativa, o orquestrador mostra
+o harness, a fonte do catálogo, os modelos e níveis disponíveis e as escolhas já
+preenchidas. Selecione um papel ou grupo e mantenha os demais valores, inclusive
+`inherit`. A validação e o Plano Inicial vêm antes de iniciar `spec`, criar ou editar
+arquivos ou marcar `in-progress` no roadmap.
 
-O relatório distingue origem (`default`, `preference`, `explicit`), solicitado, resolvido
-e efetivo por papel. Se o host não expuser o efetivo, registre isso. Não há promessa de
-economia sem medição de custo total, tempo, retrabalho e qualidade. Roteamento automático
-entre modelos exige política previamente aceita no escopo, com limites e fallbacks.
+```text
+/sdd-builder-plugin:orchestrator-builder wave 1 --model-plan
+Implemente F03 com --model-plan test-reasoning=inherit.
+```
+
+#### Overrides explícitos por grupo e papel
+
+Em **CI ou batch sem interação**, omita `--model-plan`. Para personalizar a execução,
+substitua `<ID>` e `<nível>` pelos valores aceitos pelo harness. Todas as chaves
+também aceitam `inherit`.
+
+```text
+/sdd-builder-plugin:orchestrator-builder F03 implementation-model=<ID> implementation-reasoning=<nível> spec-model=<ID> spec-reasoning=inherit
+Implemente F03 com test-model=<ID> test-reasoning=<nível> test-execution-model=<ID> test-execution-reasoning=inherit
+```
+
+No primeiro exemplo, `spec` usa seu próprio modelo e herda o esforço do host.
+No segundo, só `test-execution` recebe a exceção dentro do grupo de testes.
+
+| Escopo | Modelo | Esforço | Papéis |
+| --- | --- | --- | --- |
+| Todos | `all-models` | `reasoning` | Os seis papéis |
+| Programação | `implementation-model` | `implementation-reasoning` | `implementation` e `integration`, mais `spec` somente no pipeline contínuo |
+| Testes | `test-model` | `test-reasoning` | `test-authoring`, `test-execution` e `diagnostic` |
+| Papel individual | `<papel>-model` | `<papel>-reasoning` | Apenas o papel indicado, como `integration-model` ou `diagnostic-reasoning`. As chaves de `implementation` também configuram programação. |
+
+A precedência vale separadamente para modelo e esforço, inclusive com `inherit`
+explícito. A ordem é **papel individual > grupo específico > global > escolha
+interativa confirmada > preferência aceita > `inherit`**. Assim, `integration-model`
+mantém o esforço definido por `implementation-reasoning`. A configuração global
+do host, o modelo e o esforço do orquestrador principal permanecem intactos.
+
+#### Descoberta do catálogo nos seis harnesses
+
+Com `--model-plan`, o orquestrador identifica o `harnessToolProfile` e consulta as
+fontes na ordem abaixo. O campo `discovery_source` identifica a fonte utilizada.
+
+1. Schema/enum das ferramentas da sessão ativa (`session`).
+2. CLI ou configuração local documentada (`cli-local-config`), sem ler ou expor credenciais.
+3. Matriz informativa (`informative-reference`), somente quando as duas primeiras fontes não fornecem catálogo.
+
+**Matriz de referência informativa (acesso da conta não verificado)**
+
+| Harness | Modelos ou catálogo de referência | Esforço a verificar |
+| --- | --- | --- |
+| Antigravity Agy CLI | Gemini 4 Neon, Hydrogen, Helium, Opus 5.5 | `Low`, `Medium`, `High`, `XHigh` |
+| Codex | GPT Astra 6.3, GPT Sol 6.2 | `reasoning` effort da sessão (`low`, `medium`, `high`, `xhigh`) |
+| Claude Code | Opus 5.5, Sonnet 5.5 | `effort` ou `thinking` da sessão |
+| OpenCode 2.2.6 | `providerID/modelID` de `sdd_models` | `sdd_dispatch` aceita `model` e não expõe `reasoning`. Nível explícito diferente de `inherit` aciona `MP004`. |
+| Pi | Catálogo da sessão Pi | Níveis de `reasoning` da sessão |
+| Agent do Grok Build / antigo Cursor | Catálogo do ambiente | `reasoning` ou `thinking` do ambiente |
+
+#### Validação e bloqueios
+
+Com ou sem a flag, cada combinação deve funcionar no mecanismo nativo do harness,
+por chamada ou perfil validado. É proibido simular modelo ou `reasoning` no texto
+do prompt ou substituir um override silenciosamente por `inherit`. Sem fallback
+autorizado, uma incompatibilidade bloqueia o despacho afetado antes de qualquer
+escrita e informa papel, valor solicitado, motivo e alternativas reais. Quando o host
+só permite herança, o fluxo segue com `inherit` se as restrições e preferências
+permitirem, preservando o isolamento obrigatório no modo solução.
+
+| Código | Situação e ação |
+| --- | --- |
+| `MP001` | `--model-plan` em execução não interativa, CI ou batch sem canal de resposta causa bloqueio imediato, mesmo com overrides. Sem espera nem alterações em arquivos ou no roadmap. Repita sem a flag usando as opções e exemplos retornados. |
+| `MP002` | Modelo incompatível. Escolha um ID aceito pelo harness. |
+| `MP003` | Nível de `reasoning` incompatível. Escolha um nível aceito para o modelo. |
+| `MP004` | Esforço explícito sem controle nativo. Confirme que deseja prosseguir sem esse controle ou ajuste para `inherit`. |
+| `MP005` | Só há a matriz informativa e o override não pôde ser verificado. Confirme ou ajuste a escolha. O bloqueio permanece até o harness conseguir validá-la. |
+
+#### Auditoria por papel
+
+O Plano Inicial, o Pacote Autocontido e o retorno de `spec-worker` e `work-unit`,
+a Camada 1 (`ledger.json` e `checkpoint.md`) e o Relatório Final registram os
+campos `model_*` e `reasoning_*` por papel.
+
+| Registro | Modelo | Esforço |
+| --- | --- | --- |
+| Origem (`default`, `preference` ou `explicit`) | `model_origin` | `reasoning_origin` |
+| Valor solicitado | `model_requested` | `reasoning_requested` |
+| Valor resolvido para despacho | `model_resolved` | `reasoning_resolved` |
+| Valor efetivo informado pelo host | `model_effective` | `reasoning_effective` |
+
+O esforço efetivo fica como
+`não suportado pelo host` quando falta controle nativo ou `não informado pelo host`
+quando falta o dado. O `ledger.json` registra cada tentativa em `units[]`.
+O bloco `model_plan` guarda a ativação, a fonte e os papéis.
+Sua ausência em registros antigos equivale ao planejamento desativado.
+
+Não há promessa de economia sem medição de custo total, tempo, retrabalho e qualidade.
+Roteamento automático entre modelos exige política previamente aceita no escopo, com limites e fallbacks.
 O contrato completo está em [Modelos por harness](skills/feature-builder/references/model-selection.md).
 
 ### Adaptação por harness executor e protocolo oficial de fallback `define_subagent`
@@ -414,7 +495,8 @@ sdd-builder/
 │   ├── test_packaging.py              # Testes determinísticos de empacotamento, --install, --check-installed e atomicidade
 │   ├── test_contracts.py              # Testes de contratos multi-host, fallback e salvaguardas Apple/Xcode
 │   ├── test_orchestrator_contracts.py # Testes contratuais do pipeline contínuo orchestrator-builder
-│   └── test_harness_adaptation.py     # Testes contratuais dos 6 harnesses, Modo A/B, workers sem colisão e auditoria shell
+│   ├── test_harness_adaptation.py     # Testes contratuais dos 6 harnesses, Modo A/B, workers sem colisão e auditoria shell
+│   └── test_model_plan.py             # Planejamento interativo, overrides, bloqueios e auditoria por papel
 ├── docs/validation-solution.md        # Cenários de validação multiprojeto
 └── skills/                            # 7 skills compartilhadas entre os 5 hosts
     ├── solution-builder/
@@ -514,7 +596,7 @@ python3 sdd-builder/scripts/antigravity_packaging.py --check-installed --json
 Após alterar manifests, agentes, skills ou contratos, execute as verificações determinísticas abaixo a partir da raiz do repositório:
 
 ```bash
-# Suíte Python de empacotamento Antigravity, contratos multi-host, orchestrator e adaptação de harnesses
+# A suíte Python inclui os contratos de --model-plan em sdd-builder/tests/test_model_plan.py
 python3 -m unittest discover -s sdd-builder/tests -v
 
 # Auditoria determinística de manifests, metadados e paridade de agentes entre os 5 empacotamentos físicos
