@@ -676,6 +676,7 @@ class TestHarnessAdaptationContracts(unittest.TestCase):
                 ".claude-plugin/plugin.json",
                 ".cursor-plugin/plugin.json",
                 ".antigravity-plugin/plugin.json",
+                ".plugin/plugin.json",
                 "plugin.json",
                 "opencode/package.json",
             ):

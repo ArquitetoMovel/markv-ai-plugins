@@ -4,6 +4,8 @@ Plugin de desenvolvimento orientado a spec (SDD), com fluxo de implementação i
 
 Ele conduz o produto do zero até as features implementadas em três etapas encadeadas: PRD com roadmap, specs técnicas por feature e implementação por unidades independentes, com especialistas por tecnologia, herança por padrão e seleção opcional de modelo e esforço de raciocínio por papel com `--model-plan`. O roadmap `docs/prd_map_progress.json` é a fonte única de verdade sobre o progresso e amarra as três etapas.
 
+A versão **2.0.1** corrige o carregamento de subagentes no Agent do Grok Build: o `plugin.json` da raiz aponta para `agents/` com as tools Claude (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `Task`), e o Copilot CLI passa a ler `.plugin/plugin.json` (`agents` → `copilot-agents/`). Sem essa separação, o Grok carregava o perfil Copilot (`bash`, `edit`, `view`) e recusava o spawn com `would start with zero tools`.
+
 A versão **2.0.0** introduz o planejamento opcional de modelos e esforço de raciocínio por papel com `--model-plan`. Sem a flag, a execução mantém a herança por padrão.
 
 O plugin suporta **Antigravity CLI** como 5º empacotamento físico (com `.antigravity-plugin/plugin.json`, perfis dedicados em `antigravity-agents/` livres de ferramentas Claude Code e o utilitário determinístico `scripts/antigravity_packaging.py` com `--install`, `--check-installed` e exportação atômica via staging temporário + pós-validação), formaliza a camada de adaptação e override em runtime para os **6 harnesses executores** (`harnessToolProfile`, `readOnlyShellCapability`, cobertura dos modos A e B de incompatibilidade — `incompatível-claude-tools` e `silent-tool-starvation` —, tabela de workers dinâmicos sem colisão em `define_subagent`, auditoria pré/pós-unidade do working tree sob `acoplado-a-write-tools` e taxonomia separando `tool-registry-fallback` de `readonly-shell-elevation` com `unit_id` e `actionability`), endurece a validação Apple/Xcode (`-derivedDataPath` compartilhado e pré-checagem macOS `LocalAuthentication` no Passo 4.2) e inclui a **7ª skill compartilhada**, `orchestrator-builder` (`skills/orchestrator-builder/SKILL.md` e `skills/orchestrator-builder/references/dag-scheduler.md`), que compõe um **pipeline contínuo `Spec + Dev` em projeto único** via agendador DAG plano e pool único de workers, preservando exatamente os **13 agentes sincronizados** (sem 14º agente nem diretórios físicos extras para Codex ou Pi) nos **5 empacotamentos físicos** (Claude Code, Cursor / Agent do Grok Build, GitHub Copilot CLI, OpenCode 2.2.6 via `sdd-orchestrator-builder` e Antigravity CLI) e respeitando precedência absoluta de `solution-builder`.
@@ -378,7 +380,7 @@ O contrato completo está em [Modelos por harness](skills/feature-builder/refere
 
 ### Adaptação por harness executor e protocolo oficial de fallback `define_subagent`
 
-A camada de adaptação em runtime cobre explicitamente **6 harnesses executores** operando sobre os **5 empacotamentos físicos existentes** e exatamente **13 agentes sincronizados** — sem criar um 14º agente nem diretórios físicos extras para **Codex** ou **Pi** (o 5º empacotamento físico, **GitHub Copilot CLI** via `plugin.json` + `copilot-agents/sdd-*.agent.md`, permanece integralmente preservado e validado):
+A camada de adaptação em runtime cobre explicitamente **6 harnesses executores** operando sobre os **5 empacotamentos físicos existentes** e exatamente **13 agentes sincronizados** — sem criar um 14º agente nem diretórios físicos extras para **Codex** ou **Pi** (o 5º empacotamento físico, **GitHub Copilot CLI** via `.plugin/plugin.json` + `copilot-agents/sdd-*.agent.md`, permanece integralmente preservado e validado):
 
 | Harness Executor | Empacotamento Físico Utilizado | `harnessToolProfile` | `readOnlyShellCapability` Padrão |
 | --- | --- | --- | --- |
@@ -387,7 +389,7 @@ A camada de adaptação em runtime cobre explicitamente **6 harnesses executores
 | **Claude Code** | `.claude-plugin/plugin.json` + `agents/` + `skills/` | `claude-code-native` | `desacoplado` |
 | **OpenCode 2.2.6** | Pacote `sdd-builder/opencode/` (`opencode-sdd-builder`) | `opencode-adapter` | `desacoplado` |
 | **Pi** | Fontes canônicas (`agents/` + `skills/`) — sem diretório físico dedicado | `pi-native` | Detectado em runtime (`desacoplado` \| `acoplado-a-write-tools` \| `indisponível`) |
-| **Agent do Grok Build (antigo Cursor)** | `.cursor-plugin/plugin.json` + `agents/` + `skills/` | `grok-build-cursor-native` | `desacoplado` (ou `acoplado-a-write-tools` conforme política da sessão) |
+| **Agent do Grok Build (antigo Cursor)** | `plugin.json` da raiz + `agents/` + `skills/` | `grok-build-cursor-native` | `desacoplado` (ou `acoplado-a-write-tools` conforme política da sessão) |
 
 O orquestrador detecta e registra `harnessToolProfile`, `readOnlyShellCapability` (`desacoplado` | `acoplado-a-write-tools` | `indisponível`), `subagentToolRegistry` (`nativo-compatível` | `incompatível-claude-tools` | `silent-tool-starvation` | `não-aplicável`) e `dynamicSubagentFallback` no **Plano Inicial**, no `ledger.json`, no `checkpoint.md` e no **Relatório Final**:
 
@@ -410,8 +412,9 @@ O orquestrador detecta e registra `harnessToolProfile`, `readOnlyShellCapability
 
 - **Auditoria pré/pós-unidade do working tree (`readOnlyShellCapability = acoplado-a-write-tools`)**: obrigatória em 100% das unidades `write_files: []` executadas com `EnableWriteTools: true` (`test-runner-worker` e `diagnostic-shell-worker`). Antes e depois da unidade, o orquestrador captura `git status --porcelain=v1` + checksum/stat do working tree (logs/bundles ficam fora do working tree, em `<git-common-dir>/sdd-runs/<run-id>/artifacts/`). Qualquer arquivo criado, modificado ou removido no working tree **invalida imediatamente a unidade como `failed`**, registra os caminhos violadores no `ledger.json` e **bloqueia a aprovação da fase** (sem `git reset --hard` cego).
 - **Taxonomia de Desvios de Orquestração (`unit_id` e `actionability`)**: todo desvio na Camada 1 (`ledger.json`, `checkpoint.md`) e no Relatório Final exige `unit_id` e `actionability` (`user-action` | `harness-limitation`), separando formalmente:
-  - `tool-registry-fallback`: acionado diante de Modo A ou Modo B; quando corrigível pela atualização do bundle Antigravity, usa `actionability: user-action` e o comando completo em `requeue_opportunity`:
+  - `tool-registry-fallback`: acionado diante de Modo A, Modo B ou da recusa Grok `would start with zero tools` (lista `bash, edit, view` quando o host ainda carrega o perfil Copilot). No Grok, despache worker nativo da sessão (`generalPurpose` / Task) com o pacote da unidade. Quando corrigível pela atualização do bundle Antigravity, usa `actionability: user-action` e o comando completo em `requeue_opportunity`:
     `python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`
+    No Grok Build, o reenfileiramento correspondente é `grok plugin update sdd-builder-plugin`.
   - `readonly-shell-elevation`: acionado quando `readOnlyShellCapability = acoplado-a-write-tools` exige `EnableWriteTools: true` em `test-runner-worker` ou `diagnostic-shell-worker` sob `write_files: []`, registrado com `actionability: harness-limitation`.
 - **Quando `define_subagent` ou `readOnlyShellCapability` estiver indisponível**:
   - Em **single-project**, aplica-se degradação controlada explícita (registrada nos Desvios de Orquestração com `unit_id` e `actionability`), mantendo a separação lógica por unidade e a validação final vinculada ao SHA.
@@ -486,7 +489,8 @@ sdd-builder/
 ├── .claude-plugin/plugin.json         # Manifest Claude Code
 ├── .cursor-plugin/plugin.json         # Manifest Cursor
 ├── .antigravity-plugin/plugin.json    # Manifest Antigravity CLI
-├── plugin.json                        # Manifest Copilot CLI (raiz)
+├── .plugin/plugin.json                # Manifest Copilot CLI (lido antes da raiz)
+├── plugin.json                        # Manifest Agent do Grok Build (raiz → agents/)
 ├── agents/                            # 13 agentes canônicos para Claude Code e Cursor (*.md)
 │   ├── sdd-builder.md
 │   ├── sdd-solution-builder.md

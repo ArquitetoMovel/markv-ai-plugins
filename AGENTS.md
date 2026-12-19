@@ -29,6 +29,15 @@ Per-plugin manifests inside a plugin directory (see `dotnet-unity-tests/`):
 
 The Copilot manifest points to `copilot-agents/`, not `agents/`, because Copilot agents use a **different file extension and frontmatter schema** than Claude/Cursor (see below). The `skills/` directory is shared by all three.
 
+### Exceção do `sdd-builder` (Grok Build + Copilot CLI)
+
+O `sdd-builder/` também atende o Agent do Grok Build. O loader do Grok lê `plugin.json` da raiz primeiro. Nesse plugin:
+
+- `plugin.json` na raiz — manifesto do Agent do Grok Build (`"agents": "agents/"`, `"skills": ["skills/"]`)
+- `.plugin/plugin.json` — manifesto do Copilot CLI (`"agents": "copilot-agents/"`, `"skills": ["skills/"]`)
+
+O Copilot CLI legado consulta `.plugin/plugin.json` antes do `plugin.json` da raiz. Os demais plugins deste repositório continuam usando `plugin.json` da raiz como manifesto Copilot.
+
 ## Plugin internal structure
 
 Pattern established by `dotnet-unity-tests/` (the only plugin so far — follow this layout for new plugins):
@@ -93,7 +102,7 @@ copilot plugin install <plugin-name>
 
 ## Adaptador OpenCode do sdd-builder
 
-O `sdd-builder/opencode/` atende OpenCode 2.2.6 como quarto host desse plugin.
+O `sdd-builder/opencode/` atende OpenCode 2.2.6 como host adicional desse plugin. O Agent do Grok Build consome `sdd-builder/plugin.json` + `agents/`.
 É um pacote TypeScript ESM com SDK fixado, instalador explícito por projeto e testes
 focados. As fontes canônicas continuam em `sdd-builder/agents/` e `skills/`; o build
 gera perfis e recursos em `dist/`, ignorado pelo Git. Não edite os gerados.
