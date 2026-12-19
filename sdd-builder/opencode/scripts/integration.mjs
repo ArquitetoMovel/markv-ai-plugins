@@ -27,7 +27,17 @@ try {
   const client = OpenCode.make({ baseUrl: url, headers: { Authorization: 'Basic ' + Buffer.from('opencode:' + password).toString('base64'), 'x-opencode-directory': project } });
   let skills;
   for (let i = 0; i < 200; i++) { skills = await client.skill.list(); if (skills.data.some(x => x.id === 'sdd-opencode')) break; await pause(); }
-  assert.equal(skills.data.filter(x => x.id.startsWith('sdd-')).length, 7);
+  const skillIds = skills.data.map(x => x.id).filter(id => id.startsWith('sdd-')).sort();
+  assert.deepEqual(skillIds, [
+    'sdd-feature-builder',
+    'sdd-opencode',
+    'sdd-orchestrator-builder',
+    'sdd-prd-builder',
+    'sdd-progress-tracker',
+    'sdd-solution-builder',
+    'sdd-spec-builder',
+    'sdd-work-unit',
+  ]);
   const agents = await client.agent.list();
   assert.equal(agents.data.filter(x => x.id.startsWith('sdd-')).length, 13);
   const commands = await client.command.list();
@@ -39,7 +49,7 @@ try {
   assert.equal(child.parentID, parent.id);
   assert.equal((await client.session.context({ sessionID: child.id })).length, 0);
   await client.session.remove({ sessionID: parent.id });
-  console.log('OpenCode 2.2.6: tarball externo, plugin ativo, 13 agentes, 7 skills, 5 comandos e sessão filha vazia verificados.');
+  console.log('Verificados no OpenCode 2.2.6 o tarball externo, o plugin ativo, 13 agentes, 7 skills compartilhadas, o adaptador sdd-opencode, 5 comandos e uma sessão filha vazia.');
 } finally {
   if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(r => server.once('exit', r)); }
   await rm(root, { recursive: true, force: true });
