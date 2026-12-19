@@ -7,12 +7,11 @@ spec/plano/testes, conferir dependências e identificar as stacks, antes de marc
 ## 1. Herança como padrão
 
 `implementation-model=inherit`, `test-model=inherit` e `reasoning=inherit` são os padrões documentados.
-A flag `--model-plan` é **estritamente opt-in** (desativada por padrão): quando `--model-plan` não for
-informada e não houver preferência ou override incompatível, apresente o plano e execute o trabalho
-solicitado sem abrir seletores interativos, sem perguntar por modelos ou esforço de raciocínio e sem
-bloqueio. Um override válido altera somente o papel ou grupo informado; todos os demais papéis
-continuam herdados (`inherit`). O mesmo modelo pode atender a todos os papéis. Modelos diferentes
-nunca são obrigatórios.
+A flag `--model-plan` é **estritamente opt-in** (desativada por padrão). Sem a flag,
+respeite overrides e preferências e valide as escolhas conforme a Seção 6.4. Se forem
+compatíveis, apresente o plano e prossiga sem seletor, perguntas obrigatórias ou bloqueio.
+Uma incompatibilidade sem fallback autorizado bloqueia o despacho afetado mesmo sem a flag.
+O mesmo modelo pode atender a todos os papéis.
 
 Os perfis usam `model: inherit` quando o formato aceita esse campo; nos demais, a herança
 é implícita. A resolução segue a semântica do host, inclusive em contextos aninhados;
@@ -21,17 +20,15 @@ Nenhum especialista fixa provedor ou família de modelo. Não selecione automati
 um modelo mais leve para testes sem política aceita: autoria, diagnóstico e validação podem exigir tanta
 capacidade quanto implementação. Separar papéis e contextos continua útil com um só LLM.
 
-Respeite as restrições obrigatórias do ambiente e, dentro delas, esta precedência:
-
-1. Overrides explícitos na invocação atual (papel individual > grupo).
-2. Preferências já aceitas para o escopo da execução/projeto/solução.
-3. `inherit` para cada papel ainda sem preferência.
+Respeite as restrições obrigatórias do ambiente e resolva modelo e `reasoning`
+independentemente para cada papel (Seção 6.1). A precedência é papel individual >
+grupo específico > global > escolha interativa confirmada > preferência aceita > `inherit`.
 
 Registre a origem por papel como `explicit`, `preference` ou `default`, tanto para modelo
 (`model_origin`) quanto para esforço de raciocínio (`reasoning_origin`). Aplicar o padrão
 não é registrar aceite explícito do usuário. Preserve preferências e fallbacks válidos
 na retomada e nos pacotes de despacho; não repita perguntas já resolvidas. Uma nova
-escolha explícita substitui a preferência anterior daquele papel. Nenhum override de papel
+escolha explícita substitui a preferência anterior apenas no campo e escopo indicados. Nenhum override de papel
 nem `--model-plan` altera o modelo ou o esforço de raciocínio do orquestrador principal.
 
 ## 2. Identificar harness e capacidades
@@ -72,18 +69,16 @@ A adaptação em runtime cobre os **6 harnesses executores** abaixo operando sob
 Use o schema real da ferramenta e confira se um override exige contexto novo ou parâmetro
 específico. Não invente chamadas universais.
 
-Consulte o catálogo apenas quando necessário para resolver overrides, restrições ou um
-pedido de opções. Sem overrides, a falta de catálogo ou de identificação precisa do
-host não bloqueia a herança nativa já suportada. Se faltar capacidade indispensável ao
+Com `--model-plan`, siga a descoberta da Seção 6.2. Sem a flag, consulte o catálogo
+apenas para resolver overrides, preferências, restrições ou um pedido de opções.
+A falta de catálogo ou de identificação precisa do host, por si só, não bloqueia
+a herança nativa já suportada. Se faltar capacidade indispensável ao
 despacho, informe essa limitação e aplique os fallbacks de execução do fluxo; no modo
 solução, preserve a obrigação de contexto isolado.
 
-Para resolver uma escolha, consulte nesta ordem:
-
-1. Catálogo/enum e capacidades expostos pelas ferramentas da sessão.
-2. Comandos de consulta documentados para o harness instalado e perfis existentes.
-   Leia somente a configuração necessária, sem expor credenciais.
-3. Documentação oficial para esclarecer nomes e mecanismos, sem presumir acesso da conta.
+Na descoberta, siga a ordem sessão → CLI/configuração local documentada sem credenciais →
+matriz informativa da Seção 6.2. Consulte a documentação oficial apenas para esclarecer
+nomes e mecanismos. Ela não substitui uma fonte de descoberta nem comprova acesso da conta.
 
 Resolva nome de apresentação → valor aceito pelo mecanismo real do host. Um alias por
 chamada e um ID completo no perfil podem ter regras distintas. Não copie IDs entre
@@ -101,12 +96,12 @@ Prepare um plano concreto e curto a partir de `plan.md`, sem o reescrever. Mostr
 - Harness, `harnessToolProfile`, `readOnlyShellCapability`, modo efetivo, `workerSlotCap` (slots totais vs. slots de worker), `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback` e limitações relevantes (obrigatórios no Plano Inicial e no Relatório Final).
 - Modelo, esforço de raciocínio (`reasoning`) e origem por papel/grupo. `implementation-model`
   e `implementation-reasoning` cobrem o grupo de programação (`implementation` e `integration`,
-  além de `spec` no `orchestrator-builder` quando `spec-model`/`spec-reasoning` não for informado);
+  além de `spec` somente no pipeline contínuo do `orchestrator-builder`, por campo sem override individual);
   `test-model` e `test-reasoning` cobrem o grupo de testes (`test-authoring`, `test-execution` e
   `diagnostic`), inclusive retries e verificação final. Overrides individuais por papel
   (`spec`, `implementation`, `integration`, `test-authoring`, `test-execution`, `diagnostic`)
   têm precedência sobre grupos. Nenhum deles troca o modelo ou o esforço de raciocínio do orquestrador.
-- Estado da flag `--model-plan` (`ativado` com `discovery_source`, ou `desativado` no padrão `inherit`)
+- Estado da flag `--model-plan` (`ativado` com `discovery_source`, ou `desativado`)
   e os campos de auditoria por papel/grupo: `model_origin`, `model_requested`, `model_resolved`,
   `model_effective` (ou `não informado pelo host`) ao lado de `reasoning_origin`,
   `reasoning_requested`, `reasoning_resolved` e `reasoning_effective` (aceitando
@@ -130,11 +125,12 @@ Testes: modelo=inherit (model_origin=default, model_requested=inherit, model_res
 Vou iniciar com a herança do host. Overrides por papel/grupo e --model-plan são opcionais.
 ```
 
-Apresente o plano e prossiga quando padrões e overrides forem aplicáveis. Não abra
-seletores obrigatórios nem aguarde confirmação; não peça o segundo papel só por estar ausente.
-Em batch/CI ou outra execução sem interação, execute com os padrões válidos normalmente.
+Somente com `--model-plan`, abra o seletor em sessão interativa (Seção 6.3) ou retorne
+`MP001` imediatamente em execução não interativa, inclusive batch/CI (Seção 6.5).
+Sem a flag, apresente o plano e prossiga sem confirmação quando as escolhas forem válidas,
+inclusive em batch/CI. Não exija a configuração de outros papéis.
 
-Pergunte somente para resolver uma escolha explícita ou preferência incompatível,
+Fora do seletor, pergunte somente para resolver uma escolha explícita ou preferência incompatível,
 instruções contraditórias ou uma restrição aplicável que nenhuma alternativa atenda,
 quando não houver fallback previamente autorizado. Pare o despacho afetado até resolver;
 preserve as barreiras de dependência antes de iniciar a implementação. Sem interação,
@@ -143,7 +139,7 @@ Enquanto houver essa incompatibilidade no plano inicial, prepare apenas leituras
 decomposição; não altere arquivos, despache implementação ou marque `in-progress`.
 
 Silêncio, timeout ou opção preselecionada não autorizam substituir uma escolha explícita.
-Isso não impede aplicar `inherit` a um papel sem preferência, conforme o padrão acima.
+Isso não impede aplicar `inherit` a um campo sem escolha aplicável, conforme o padrão acima.
 
 ## 4. Aplicar a política sem alterar o ambiente global
 
@@ -202,34 +198,36 @@ raciocínio (`reasoning`) por papel/fase nos **6 harnesses executores** (`Antigr
 
 - **`--model-plan` (padrão: desativado):** ativa o planejamento interativo de modelos e níveis
   de `reasoning` **antes** de iniciar `spec`, criar/editar arquivos ou marcar `in-progress`.
-- **Retrocompatibilidade 100% quando omitida:** sem `--model-plan`, nenhum seletor interativo é
-  aberto, nenhuma pergunta obrigatória é feita e nenhum bloqueio ocorre; prevalecem
-  `implementation-model=inherit`, `test-model=inherit` e `reasoning=inherit`.
+- **Sem `--model-plan`:** não abra o seletor nem emita `MP001`. Valide overrides e
+  preferências mesmo em CI (`MP002`–`MP005`). Na ausência de escolhas, prossiga com
+  `implementation-model=inherit`, `test-model=inherit` e `reasoning=inherit`, sem perguntas ou bloqueio.
 
 #### Overrides explícitos por papel individual e por grupo (alternativa não interativa / CI / batch)
 
 | Escopo | Chave de Modelo | Chave de `reasoning` | Papéis Cobertos |
 | --- | --- | --- | --- |
 | **Individual** | `spec-model=inherit\|<ID>` | `spec-reasoning=inherit\|<nível>` | `spec` (`spec-worker`) |
-| **Individual** | `implementation-model=inherit\|<ID>` | `implementation-reasoning=inherit\|<nível>` | `implementation` (ou grupo de programação quando sem override individual de `integration`/`spec`) |
+| **Individual** | `implementation-model=inherit\|<ID>` | `implementation-reasoning=inherit\|<nível>` | `implementation` (as mesmas chaves também configuram o grupo de programação) |
 | **Individual** | `integration-model=inherit\|<ID>` | `integration-reasoning=inherit\|<nível>` | `integration` |
 | **Individual** | `test-authoring-model=inherit\|<ID>` | `test-authoring-reasoning=inherit\|<nível>` | `test-authoring` |
 | **Individual** | `test-execution-model=inherit\|<ID>` | `test-execution-reasoning=inherit\|<nível>` | `test-execution` |
 | **Individual** | `diagnostic-model=inherit\|<ID>` | `diagnostic-reasoning=inherit\|<nível>` | `diagnostic` |
-| **Grupo — Programação** | `implementation-model=inherit\|<ID>` | `implementation-reasoning=inherit\|<nível>` | `implementation`, `integration` (e `spec` no `orchestrator-builder` quando `spec-model`/`spec-reasoning` não for informado) |
+| **Grupo — Programação** | `implementation-model=inherit\|<ID>` | `implementation-reasoning=inherit\|<nível>` | `implementation` e `integration`, além de `spec` somente no pipeline contínuo do `orchestrator-builder`, por campo sem override individual |
 | **Grupo — Testes** | `test-model=inherit\|<ID>` | `test-reasoning=inherit\|<nível>` | `test-authoring`, `test-execution`, `diagnostic` |
 | **Grupo — Todos** | `all-models=inherit\|<ID>` (ou atalho `todos` no prompt interativo) | `reasoning=inherit\|<nível>` | Todos os 6 papéis canônicos sem override mais específico |
 
-**Precedência determinística por papel** (`papel individual > grupo > preferência aceita > inherit`):
+**Precedência determinística por papel** — resolva modelo e `reasoning` independentemente.
+Para cada campo, use o primeiro valor aplicável, inclusive `inherit` explícito.
 
 1. Override explícito do **papel individual** na invocação atual (ex.: `spec-model`, `spec-reasoning`, `integration-model`, `integration-reasoning`, `test-authoring-model`, `test-authoring-reasoning`, `test-execution-model`, `test-execution-reasoning`, `diagnostic-model`, `diagnostic-reasoning`) → `origin: "explicit"`.
-2. Override explícito de **grupo** na invocação atual (`implementation-model`, `test-model`, `implementation-reasoning`, `test-reasoning`, `all-models`, `reasoning`) → `origin: "explicit"`.
-3. Escolha confirmada no **fluxo interativo `--model-plan`** da execução atual → `origin: "explicit"`.
-4. **Preferência já aceita** no escopo da execução/projeto/solução → `origin: "preference"`.
-5. Padrão **`inherit`** para qualquer papel não alterado → `origin: "default"`.
+2. Override explícito de **grupo específico** (`implementation-model`, `test-model`, `implementation-reasoning`, `test-reasoning`) → `origin: "explicit"`.
+3. Override **global** (`all-models`, `reasoning`) → `origin: "explicit"`.
+4. Escolha confirmada no **fluxo interativo `--model-plan`** da execução atual → `origin: "explicit"`.
+5. **Preferência já aceita** no escopo da execução/projeto/solução → `origin: "preference"`.
+6. Padrão **`inherit`** para cada campo sem escolha aplicável → `origin: "default"`.
 
 **Invariantes de escopo e isolamento:**
-- Um override altera **exclusivamente** os papéis de seu escopo; qualquer papel não informado permanece `inherit` (`model_origin: "default"`, `reasoning_origin: "default"`), sem exigir que o usuário configure os demais papéis.
+- Um override altera **exclusivamente** o campo e os papéis de seu escopo. Por exemplo, `integration-model` não impede `integration` de receber `implementation-reasoning`. Papéis sem escolha aplicável permanecem em `inherit` (`model_origin: "default"`, `reasoning_origin: "default"`).
 - Nenhum override por papel/grupo nem a flag `--model-plan` **jamais altera o modelo ou o esforço de raciocínio (`reasoning`) do orquestrador principal**.
 - Quando `--model-plan` é combinado com overrides explícitos em sessão interativa, os overrides informados são exibidos pré-preenchidos para revisão ou complementação; em execução não interativa, a presença de `--model-plan` ainda exige o bloqueio imediato `MP001` (Seção 6.5) porque a flag solicita interação com o usuário.
 
@@ -266,11 +264,11 @@ consulta os modelos e níveis de `reasoning` **estritamente nesta ordem**:
 Em sessão interativa com `--model-plan`, o fluxo ocorre **obrigatoriamente antes** de iniciar
 `spec`, criar ou editar arquivos do repositório ou marcar `in-progress` em `docs/prd_map_progress.json`:
 
-1. **Apresentação do catálogo e da fonte de descoberta:** exibir o harness detectado (`harness` + `harnessToolProfile`), a fonte de descoberta (`session` | `cli-local-config` | `informative-reference`), a lista de modelos e níveis de `reasoning` descobertos (ou a indicação explícita de que o host não expõe controle nativo de `reasoning`) e os **6 papéis canônicos** (`spec`, `implementation`, `integration`, `test-authoring`, `test-execution`, `diagnostic`), todos iniciando em `inherit`.
+1. **Apresentação do catálogo e da fonte de descoberta:** exibir o harness detectado (`harness` + `harnessToolProfile`), a fonte de descoberta (`session` | `cli-local-config` | `informative-reference`), a lista de modelos e níveis de `reasoning` descobertos (ou a indicação explícita de que o host não expõe controle nativo de `reasoning`) e os **6 papéis canônicos** (`spec`, `implementation`, `integration`, `test-authoring`, `test-execution`, `diagnostic`). Preencher cada campo com o override ou a preferência aplicável e usar `inherit` por padrão.
 2. **Coleta concisa de escolhas:** permitir ao usuário:
    - Configurar **modelo + `reasoning` individualmente** para qualquer um dos 6 papéis canônicos (`spec`, `implementation`, `integration`, `test-authoring`, `test-execution`, `diagnostic`);
    - Aplicar **atalhos de grupo**: `programação` (`implementation` + `integration`, e `spec` no pipeline contínuo), `testes` (`test-authoring` + `test-execution` + `diagnostic`) ou `todos` (os 6 papéis);
-   - Manter **`inherit`** em qualquer papel não alterado (`model_origin: "default"`, `reasoning_origin: "default"`).
+   - Preservar os valores não alterados, inclusive **`inherit`** nos papéis sem escolhas (`model_origin: "default"`, `reasoning_origin: "default"`).
 3. **Validação real e Plano Inicial consolidado:** validar cada escolha contra o mecanismo real do harness (Seção 6.4) e exibir o Plano Inicial (Seção 3) com `model_*` e `reasoning_*` por papel/grupo antes de iniciar qualquer despacho mutável.
 
 ### 6.4 Validação contra o mecanismo real do harness (zero simulação textual)
@@ -282,6 +280,7 @@ Antes de despachar qualquer `spec-worker` ou `work-unit`, cada par `(modelo, rea
 2. **Modelo ou `reasoning` incompatível (`MP002` / `MP003`):** bloquear imediatamente o despacho afetado (sem editar arquivos nem marcar `in-progress`), informando papel afetado, valor solicitado (`model_requested` e/ou `reasoning_requested`), motivo objetivo da incompatibilidade e alternativas reais suportadas pelo harness. **Proibição de substituição silenciosa:** nunca substituir um override incompatível por `inherit` em silêncio, por timeout ou por opção preselecionada.
 3. **Host sem controle nativo de `reasoning` (`MP004`):** informar explicitamente no planejamento interativo que o harness não expõe controle nativo de `reasoning` por chamada/perfil e registrar o literal exato `não suportado pelo host` em `reasoning_effective`. Se o usuário tiver solicitado um nível explícito de `reasoning` diferente de `inherit`, **bloquear até confirmação explícita** de prosseguir sem controle nativo ou ajuste para `inherit`.
 4. **Catálogo exclusivamente informativo — Nível 3 (`MP005`):** quando Níveis 1 e 2 estiverem indisponíveis, apresentar a lista marcada como **"referência informativa (acesso da conta não verificado)"**, nunca presumir acesso da conta e **bloquear qualquer override não verificável** contra o mecanismo real do harness até confirmação explícita ou ajuste pelo usuário (sem executar trabalho descartável para sondar disponibilidade).
+   A confirmação não comprova acesso da conta nem dispensa a validação real. Se a escolha continuar não verificável, mantenha o despacho bloqueado.
 
 ### 6.5 Bloqueio imediato em execução não interativa / CI / batch (`MP001`) e tabela de códigos
 
@@ -322,7 +321,7 @@ Quando `--model-plan` for informado em execução não interativa, CI, headless 
 | `MP002` | Modelo solicitado incompatível com o mecanismo real do harness | Nenhuma escrita no despacho afetado | Bloquear despacho afetado, informar papel, valor solicitado, motivo e alternativas reais; nunca substituir silenciosamente por `inherit` |
 | `MP003` | Nível de `reasoning` solicitado incompatível com o catálogo/mecanismo real do harness | Nenhuma escrita no despacho afetado | Bloquear despacho afetado, informar papel, nível solicitado, motivo e níveis reais suportados; proibida simulação textual no prompt e substituição silenciosa por `inherit` |
 | `MP004` | Harness sem suporte nativo de `reasoning` por chamada/perfil com solicitação de nível ≠ `inherit` | Nenhuma escrita no despacho afetado | Informar limitação no planejamento, registrar `não suportado pelo host` em `reasoning_effective` e exigir confirmação explícita ou ajuste para `inherit` |
-| `MP005` | Catálogo exclusivamente informativo (Nível 3, Níveis 1 e 2 indisponíveis) e override não verificável | Nenhuma escrita no despacho afetado | Marcar lista como referência informativa (sem presumir acesso da conta) e bloquear override não verificável até confirmação explícita ou ajuste pelo usuário |
+| `MP005` | Catálogo exclusivamente informativo (Nível 3, Níveis 1 e 2 indisponíveis) e override não verificável | Nenhuma escrita no despacho afetado | Marcar lista como referência informativa (sem presumir acesso da conta) e manter o bloqueio até validar a escolha confirmada ou ajustada no mecanismo real do harness |
 
 ### 6.6 Campos de auditoria de `reasoning` (Plano Inicial, Pacote Autocontido, Camada 1 e Relatório Final)
 
@@ -330,7 +329,7 @@ Ao lado de `model_origin`, `model_requested`, `model_resolved` e `model_effectiv
 propaga no Pacote Autocontido (`work-unit` e `spec-worker`) e persiste no Plano Inicial, no
 `ledger.json`, no `checkpoint.md` e no Relatório Final os quatro campos aditivos:
 
-- `reasoning_origin`: `"explicit" | "preference" | "default"` (padrão sem `--model-plan`: `"default"`).
+- `reasoning_origin`: `"explicit" | "preference" | "default"` (sem escolha aplicável, `"default"`).
 - `reasoning_requested`: `"inherit"` ou nível solicitado pelo usuário/override (padrão: `"inherit"`).
 - `reasoning_resolved`: `"inherit"`, nível real resolvido no mecanismo do harness ou `"não suportado pelo host"`.
 - `reasoning_effective`: nível efetivamente reportado pelo host, `"não suportado pelo host"` (quando o host não suportar controle nativo de `reasoning`) ou `"não informado pelo host"` (quando o host não reportar o nível efetivo). Nunca inferir de texto do prompt.

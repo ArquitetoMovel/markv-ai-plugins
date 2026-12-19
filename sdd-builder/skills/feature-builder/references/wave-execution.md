@@ -324,7 +324,9 @@ Quando o ledger é mantido pelo `orchestrator-builder`, três campos aditivos op
   de spec (`spec-worker`) de unidades `work-unit` de desenvolvimento no mesmo pool de slots
   (quando ausente, equivale a `"dev"`).
 
-Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
+No exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`, o perfil de
+`implementation` não oferece controle nativo de esforço. O usuário confirmou prosseguir
+sem esse controle (`MP004`). O pedido `Medium` permanece no histórico.
 
 ```json
 {
@@ -364,7 +366,7 @@ Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
         "model_resolved": "Gemini 4 Neon",
         "reasoning_origin": "explicit",
         "reasoning_requested": "Medium",
-        "reasoning_resolved": "Medium"
+        "reasoning_resolved": "não suportado pelo host"
       },
       "integration": {
         "model_origin": "default",
@@ -473,7 +475,7 @@ Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
       "model_effective": "não informado pelo host",
       "reasoning_origin": "explicit",
       "reasoning_requested": "Medium",
-      "reasoning_resolved": "Medium",
+      "reasoning_resolved": "não suportado pelo host",
       "reasoning_effective": "não suportado pelo host",
       "context_free_pct": 74,
       "artifact_path": null,

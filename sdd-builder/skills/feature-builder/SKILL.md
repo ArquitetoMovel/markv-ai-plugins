@@ -3,7 +3,7 @@ name: feature-builder
 description: >
   Implementa uma feature a partir de spec, plano e casos de teste, dividindo cada fase
   em unidades independentes de implementação e testes, com contexto mínimo e plano
-  inicial com herança de modelos e overrides opcionais por papel conforme o harness.
+  inicial com herança de modelo e esforço de raciocínio ou overrides por papel.
   Detecta a stack, coordena especialistas em paralelo ou em
   sequência, commita por fase e atualiza o roadmap após a verificação dos critérios de
   aceite. Use para implementar feature, executar plan.md ou retomar implementação.
@@ -28,13 +28,13 @@ concessão de slots/Git recebida. Sem pacote, o fluxo single-project permanece i
   contrato presente e hash/fragmento iguais à revisão do pacote. Repita em cada barreira
   de fase. Revisão diferente retorna `blocked`; não aceite stub de produção para liberar
   dependência. Mudança detectada interrompe novos despachos e aguarda os writers afetados.
-- Preserve preferências de modelos já aceitas e use `inherit` nos papéis sem preferência.
-  Sem interação em filhos, devolva somente incompatibilidades de modelos ao root; a
+- Preserve as escolhas de modelo e `reasoning` já aceitas e use `inherit` nos papéis sem preferência.
+  Sem interação em filhos, devolva incompatibilidades de seleção ao root. A
   ausência de override não bloqueia a execução. No modo aninhado, só use os
   `workerSlotsGranted` reservados globalmente, nunca um teto de 3 adicional por feature.
   Considere também a própria janela no orçamento global.
-- `stage=feature-plan`: devolva plano de fases/unidades `work-unit`, recursos, modelos
-  e proposta `startFeature`, sem implementar, commitar ou escrever status. Sem delegação
+- `stage=feature-plan`: devolva plano de fases/unidades `work-unit`, recursos, modelo e
+  `reasoning` por papel e proposta `startFeature`, sem implementar, commitar ou escrever status. Sem delegação
   aninhada, o root encerra essa janela e despacha os workers diretamente sob este
   contrato. `stage=feature-review`: nova janela de leitura/validação final aplica o
   Step 8, retorna evidências e `finishFeature`; não faz alterações de produção. Sem
@@ -42,7 +42,7 @@ concessão de slots/Git recebida. Sem pacote, o fluxo single-project permanece i
   root contra os mesmos hashes/commits finais; se faltar algum check, devolve as
   unidades de execução necessárias para o root e aguarda uma nova janela de revisão.
   Não abre netos nem dispensa a suíte, TC/ACs ou smoke checks obrigatórios do Step 8.
-- Em `stage=feature`, o root já aplica `startFeature` após preflight e modelos resolvidos.
+- Em `stage=feature`, o root já aplica `startFeature` após pré-voo e validação do plano de modelos e `reasoning`.
   Confirme `in-progress` e a tentativa autorizada antes de liberar implementação.
   Steps 6 e 9 produzem propostas, não escritas diretas. Só o orquestrador da solução
   aplica `status`, `note`, `decisions` e timestamps, após verificar o retorno no disco.
@@ -70,7 +70,7 @@ Implemente a feature a partir de `spec.md` + `plan.md` + `tests.md`. Antes de in
 
 A execução usa unidades delimitadas: implementação e integração compartilhada com o especialista da stack, e autoria, execução de testes e diagnóstico com `sdd-test-specialist` (ou especialista da stack quando específico de toolchain). Leia [Execução por unidades independentes](references/parallel-execution.md) para opções, janela limpa, reciclagem de slots, dependências e despacho, e [Execução por ondas e checkpoint](references/wave-execution.md) para execuções multi-feature/por onda com worktrees, folga de contexto (30%/20%), registro vivo de desvios e histórico em duas camadas. Workers usam apenas o contrato da skill [work-unit](../work-unit/SKILL.md), sem carregar este fluxo completo.
 
-A escolha por harness segue [Plano de execução e escolha de modelos](references/model-selection.md). Todos os perfis herdam o modelo quando não há override nativo; nenhum especialista fixa Sonnet, Sol ou outro provedor. A herança é o padrão documentado para cada papel sem preferência, sem confirmação obrigatória. Um override altera somente o papel informado; o mesmo modelo pode atender a ambos.
+A escolha por harness segue [Plano de execução e escolha de modelos](references/model-selection.md). Todos os perfis herdam o modelo quando não há override nativo; nenhum especialista fixa Sonnet, Sol ou outro provedor. A herança é o padrão documentado para cada papel sem preferência, sem confirmação obrigatória. O mesmo modelo pode atender a todos os papéis.
 
 Esta é a **etapa 3 da jornada SDD**. No modo single-project, esta skill escreve os estados
 `in-progress` e `done`; no modo solução, propõe essas mudanças ao escritor global.
@@ -85,6 +85,8 @@ Free-form. The skill figures out what was passed. Any combination works:
 - A PRD path: `@docs/PRD.md`, `docs/PRD.md`, `@PRD.md`.
 - Extra natural-language instructions appended anywhere (see **Overrides**).
 - Opções por execução: `execution=parallel|sequential`, `max-workers=N`, `implementation-model=inherit|<ID>`, `test-model=inherit|<ID>`, `worktrees=auto|on|off` e `save-run-report[=<caminho>]`, conforme o catálogo do harness. São instruções da skill, não flags de CLI.
+- `--model-plan` é opt-in (desativado por padrão). Sem a flag, os padrões `implementation-model=inherit`, `test-model=inherit` e `reasoning=inherit` valem sem seletor, sem perguntas obrigatórias e sem bloqueio.
+- Com ou sem a flag, aceite `<papel>-model=inherit|<ID>` e `<papel>-reasoning=inherit|<nível>` para os seis papéis e atalhos de grupo da tabela em **Overrides**.
 
 The skill only needs to locate three files and one reference source:
 
@@ -97,8 +99,8 @@ The skill only needs to locate three files and one reference source:
 - **Commits**: one per phase of `plan.md`, on the current branch in single-feature runs (no branch creation, no branch switching). In single-project Wave Mode with `worktrees=auto|on`, isolated feature worktrees are created from a verified `base_commit`, merged back into the integration branch without switching the main checkout's branch, and removed after convergence.
 - **Roadmap update**: the feature's `status` in `docs/prd_map_progress.json` moves to `in-progress` when work starts and to `done` only when Step 8 says the run succeeded. In Wave Mode, close each feature (Steps 8 and 9) incrementally as it converges — never leave all features open until the end of the session.
 - **Chat report** at the end: the feature's acceptance-criteria checklist marked ✓ / ✗ / — against actual test results, plus sections for Deviations (split into Spec/Code Adaptations and Orchestration Deviations), Soft-fails, Pre-existing failures, Overrides applied, Overrides ignored, Context Headroom/Checkpoints, and Phase status.
-- **Plano inicial**: fases/unidades, harness (entre os 6 executores mapeados em `model-selection.md`), capacidades (`harnessToolProfile`, `readOnlyShellCapability` [`desacoplado` | `acoplado-a-write-tools` | `indisponível`], `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry` [`nativo-compatível` | `incompatível-claude-tools` | `silent-tool-starvation` | `não-aplicável`], `dynamicSubagentFallback`), concorrência, worktrees (se aplicável), especialistas e modelos de programação/testes com origem `default`, `preference` ou `explicit`. Mostre o plano e prossiga com os padrões válidos; aguarde somente para resolver incompatibilidades sem fallback autorizado.
-- **Resumo de execução**: modos solicitado/efetivo, unidades por fase, limite de workers, origem e modelos solicitado/resolvido/efetivo para ambos os papéis e fallbacks autorizados.
+- **Plano inicial**: fases/unidades, harness (entre os 6 executores mapeados em `model-selection.md`), capacidades (`harnessToolProfile`, `readOnlyShellCapability` [`desacoplado` | `acoplado-a-write-tools` | `indisponível`], `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry` [`nativo-compatível` | `incompatível-claude-tools` | `silent-tool-starvation` | `não-aplicável`], `dynamicSubagentFallback`), concorrência, worktrees (se aplicável), especialistas, modelo e `reasoning` por papel com origem `default`, `preference` ou `explicit`. Mostre o plano e prossiga com os padrões válidos; aguarde somente para resolver incompatibilidades sem fallback autorizado.
+- **Resumo de execução**: modos solicitado/efetivo, unidades por fase, limite de workers, origem e valores solicitado/resolvido/efetivo de modelo e `reasoning` por papel e fallbacks autorizados.
 
 **Separação entre artefatos do projeto e estado local da execução:** nunca polua `docs/` ou o histórico Git com rascunhos operacionais, quadros de agendamento ou logs brutos por padrão. O estado operacional não rastreado da execução (Camada 1: `ledger.json`, `checkpoint.md`, `run-summary.md`, `metrics.json` e `artifacts/`) fica em `<git-common-dir>/sdd-runs/<run-id>/` — invisível ao `git status`, compartilhado entre worktrees e **nunca adicionado ao stage Git**. A exportação sanitizada para `docs/sdd-runs/<run-id>/` (ou diretório externo informado) ocorre somente sob ativação explícita de `save-run-report` (Camada 2, ver [wave-execution.md](references/wave-execution.md)). Comandos de build/teste podem gerar seus artefatos usuais nos diretórios autorizados; não os inclua no commit por padrão.
 
@@ -107,6 +109,8 @@ The skill only needs to locate three files and one reference source:
 ## EXECUTION STEPS
 
 ### Step 1: Resolve Input
+
+Verifique primeiro o canal de interação. Com `--model-plan` em execução não interativa (CI, batch ou headless), retorne imediatamente `blocked` (`MP001`), mesmo com overrides. Sem espera indefinida, sem criar ou editar arquivos e sem marcar `in-progress` ou alterar o roadmap. Siga o payload da seção 6.5 de `model-selection.md` com harness, fonte, opções descobertas quando disponíveis e exemplos para reexecutar sem a flag, como `implementation-model=<ID> test-model=<ID> reasoning=<nível>`, `spec-model=<ID> spec-reasoning=<nível>` e os demais `*-reasoning` de **Overrides**.
 
 Parse the entire input as free-form. Extract:
 
@@ -150,6 +154,8 @@ Interpret extra instructions as natural-language overrides on the defaults:
 | Dispatch the detected specialist | "don't use subagents", "implement it yourself", "use the python specialist" |
 | `execution=parallel` | `execution=sequential`, "modo sequencial", "no parallel" |
 | `max-workers=3` | `max-workers=2`, "no máximo 2 agentes" |
+| Planejamento interativo desativado | `--model-plan` |
+| `reasoning=inherit` | `reasoning=<nível>`, `test-reasoning=<nível>` ou override individual da tabela em **Overrides** |
 | `implementation-model=inherit` | `implementation-model=<ID-disponível>` |
 | `test-model=inherit` | `test-model=<ID-disponível>` |
 | `worktrees=auto` (Wave Mode) | `worktrees=off`, "sem worktrees", `worktrees=on` |
@@ -159,9 +165,9 @@ For each recognized override, record before/after for the final report's "Overri
 
 **Immutable core (cannot be overridden):** the final AC checklist and its traceability to the PRD, and the roadmap update. Instructions that would disable either are logged under "Overrides ignored" with the reason.
 
-Para instruções ambíguas/contraditórias, mantenha o padrão e registre em Overrides ignored, **exceto escolhas de modelo**: siga `model-selection.md`, usando somente fallback autorizado ou resolução antes de despachar o papel afetado. Sem interação, retorne bloqueio claro. Nunca substitua uma escolha ambígua por herança automática.
+Para instruções ambíguas/contraditórias, mantenha o padrão e registre em Overrides ignored, **exceto escolhas de modelo ou `reasoning`**: siga `model-selection.md`, usando somente fallback autorizado ou resolução antes de despachar o papel afetado. Sem interação, retorne bloqueio claro. Nunca substitua uma escolha ambígua por herança automática.
 
-Para as opções de execução, aplique a precedência e os fallbacks da [referência](references/parallel-execution.md): proibição explícita de subagentes/paralelismo prevalece; seleção de modelo só vale quando aplicada pelo host. `skip tests` limita a execução por fase, mas não dispensa a verificação final obrigatória do Step 8.
+Para as opções de execução, aplique a precedência e os fallbacks da [referência](references/parallel-execution.md): proibição explícita de subagentes/paralelismo prevalece; seleção de modelo e `reasoning` só vale quando aplicada pelo host. Resolva cada campo por papel conforme **Overrides**, inclusive sem `--model-plan`. `skip tests` limita a execução por fase, mas não dispensa a verificação final obrigatória do Step 8.
 
 ### Step 4: Pre-flight Dependency and Environment Check
 
@@ -175,6 +181,8 @@ Locate the dependency content in the PRD semantically (typical headings: "Depend
 If the PRD has no dependency content, skip Step 4.1.
 
 **4.2 — Validation Environment Pre-flight Check**
+
+Antes de qualquer sondagem, antecipe a identificação da stack (Passo 5) e a validação do Plano Inicial (Passo 5.1). Só execute o diagnóstico após liberar essa barreira, inclusive em modo inline. Ao terminar, acrescente os resultados ao plano sem repetir a seleção.
 
 Antes de iniciar a implementação, verifique as toolchains externas, runtimes, simuladores e requisitos de assinatura exigidos pela spec/plano e pelos testes (ex.: `javac`, `python3`, `xcodebuild -list`, `xcrun simctl list devices available`, identidades de assinatura no macOS via `security find-identity -v -p codesigning`, bancos/serviços locais).
 
@@ -211,15 +219,25 @@ Rules:
 - **User override:** an explicit "use the X specialist" instruction wins over detection.
 - **Host sem delegação:** inclua a execução inline no plano e aplique a herança padrão conforme `model-selection.md`; não substitua um modelo selecionado apenas emitindo aviso.
 
-Selecione `sdd-test-specialist` para autoria, execução de testes e unidades de diagnóstico de validação. Unidades `implementation` e `integration` usam `implementation-model`; `test-authoring`, `test-execution` e `diagnostic` usam `test-model`. Aplique herança aos papéis sem preferência e valide overrides conforme a capacidade real do harness no passo abaixo. Não altere o modelo do orquestrador.
+Selecione `sdd-test-specialist` para autoria, execução de testes e diagnóstico. Aplique a cada unidade o par de modelo e `reasoning` do seu papel conforme **Overrides**.
 
 **5.1: Apresentar plano e aplicar a política de modelos**
 
-Siga integralmente [Plano de execução e escolha de modelos por harness](references/model-selection.md) para os **6 harnesses executores** suportados (**Antigravity Agy CLI**, **Codex**, **Claude Code**, **OpenCode**, **Pi** e **Agent do Grok Build / antigo Cursor**). Identifique as capacidades reais do harness — incluindo `harnessToolProfile`, `readOnlyShellCapability` (`desacoplado` | `acoplado-a-write-tools` | `indisponível`), `workerSlotCap` (slots totais vs. slots de worker), `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry` (`nativo-compatível` | `incompatível-claude-tools` | `silent-tool-starvation` | `não-aplicável`) e `dynamicSubagentFallback` — e apresente fases, unidades, dependências, paralelismo, uso de worktrees (em modo onda), soft-fails de ambiente do Passo 4.2, validação e modelos por papel. Use `implementation-model=inherit` e `test-model=inherit` quando não houver preferências; consulte catálogo somente para resolver overrides, restrições ou pedido de opções. Não recomende dupla fixa nem modelo mais leve para testes por padrão.
+Siga integralmente [Plano de execução e escolha de modelos por harness](references/model-selection.md) para os **6 harnesses executores** suportados (**Antigravity Agy CLI**, **Codex**, **Claude Code**, **OpenCode**, **Pi** e **Agent do Grok Build / antigo Cursor**). Identifique as capacidades reais do harness — incluindo `harnessToolProfile`, `readOnlyShellCapability` (`desacoplado` | `acoplado-a-write-tools` | `indisponível`), `workerSlotCap` (slots totais vs. slots de worker), `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry` (`nativo-compatível` | `incompatível-claude-tools` | `silent-tool-starvation` | `não-aplicável`) e `dynamicSubagentFallback`.
 
-Respeite overrides explícitos e preferências já aceitas no escopo. Um override altera somente o papel informado; o outro continua herdado. Registre a origem por papel e, com valores aplicáveis, mostre o plano e prossiga sem confirmação, inclusive sem interação. Somente uma escolha/preferência incompatível, instruções contraditórias ou restrição não atendida sem fallback autorizado bloqueiam o início; sem interação, retorne o motivo e as alternativas, sem espera indefinida. Não substitua overrides por silêncio ou timeout.
+Conclua o **Plano Inicial** uma única vez antes de iniciar `spec`, editar arquivos ou marcar `in-progress`. Essa barreira também precede o diagnóstico do Passo 4.2 e a criação de arquivos, worktrees e artefatos da Camada 1. Em execução coordenada, reutilize o plano validado pelo root sem reabrir o seletor.
 
-Se não houver seleção por worker, informe a herança efetiva e prossiga sem perguntar quando não houver preferência incompatível. Use execução inline apenas quando o host não suportar delegação (inclusive sem `define_subagent`) ou quando o usuário a pedir explicitamente; ajuste manual só se necessário para atender uma escolha explícita. Não aplique fallback diferente da escolha aceita sem autorização prévia. Se a delegação aninhada estiver indisponível, mantenha a coordenação na sessão principal quando possível; respeite a decisão de modelos também no fallback inline.
+1. Com `--model-plan`, siga a seção 6 de `model-selection.md` na ordem estrita de descoberta. Consulte schema/enum da sessão, depois CLI/config local documentada sem credenciais e, apenas se ambos falharem, a matriz informativa. Exiba harness, `harnessToolProfile`, fonte de descoberta, modelos e níveis de `reasoning` disponíveis por modelo ou a limitação do host. Sem a flag, consulte o catálogo somente para resolver overrides, restrições ou pedido de opções.
+2. Somente com `--model-plan` interativo, apresente `spec`, `implementation`, `integration`, `test-authoring`, `test-execution` e `diagnostic` com padrão `inherit` e overrides pré-preenchidos. Aceite escolhas de modelo e/ou esforço de raciocínio por papel ou grupo (`programação`, `testes`, `todos`). A Etapa 3 consome a spec existente, sem disparar `spec-worker`.
+3. Com ou sem a flag, valide cada par contra o mecanismo real do harness (parâmetro nativo por chamada ou perfil existente validado). Bloqueie o despacho afetado em caso de incompatibilidade conforme **Edge Cases**. Enquanto houver pendência, limite-se a leituras e planejamento em memória.
+4. Apresente o Plano Inicial com fases, unidades, dependências, paralelismo, worktrees, validações e capacidades. Inclua a matriz por papel/grupo abaixo. Prossiga sem confirmação adicional com escolhas válidas e incorpore os soft-fails do Passo 4.2 antes do Passo 6.
+
+```text
+Planejamento interativo (--model-plan): ativado (fonte: <session|cli-local-config|informative-reference>) | desativado (padrão inherit)
+<papel/grupo> | modelo=<model_origin/model_requested/model_resolved/model_effective> | reasoning=<reasoning_origin/reasoning_requested/reasoning_resolved/reasoning_effective>
+```
+
+Sem seleção por worker, informe a herança efetiva e prossiga se compatível. Nos modos que permitem execução inline, use-a apenas a pedido do usuário ou na ausência de delegação (inclusive sem `define_subagent`). Mantenha a coordenação na sessão principal quando possível e respeite as escolhas aceitas em qualquer fallback.
 
 **Protocolo oficial de resolução/override e fallback via `define_subagent` (Modo A e Modo B):**
 
@@ -240,7 +258,8 @@ Se não houver seleção por worker, informe a herança efetiva e prossiga sem p
 
 - **Janela limpa obrigatória:** toda `work-unit` DEVE iniciar em contexto vazio/não bifurcado via `cleanContextParam` (ex.: `fork_turns=none`, `fork` omitido ou sessão limpa `sdd_dispatch`). Enviar um prompt menor em sessão com fork viola o contrato.
 - **Reciclagem de slots e proibição de reutilização:** `max-workers` limita slots simultaneamente ativos (`min(max-workers, workerSlotCap)`), não o total de workers criados. Ao concluir uma unidade, aposente o worker e recicle o slot para um **novo** worker limpo. É proibido reutilizar um worker entre features ou entre papéis (`implementation` → `test-authoring` / `test-execution` / `diagnostic`). A única exceção é retentativa curta da *mesma unidade exata* quando o host não consegue criar substituto limpo, exigindo registro imediato em **Desvios de Orquestração**.
-- **Pacote Autocontido de Unidade:** cada worker recebe o contrato `work-unit` completo: `unit_id`, objetivo, papel, `base_commit` (SHA), `worktree_path` (ou `project_root`), `read_files`, `write_files`, dependências e contratos estabilizados, recursos, trechos relevantes da spec/plano, IDs `TC`/`AC`, convenções locais e da stack, comandos/cwd/timeout explícito, diretório de artefatos (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`), campos Apple/Xcode quando aplicável (`derived_data_path` obrigatório e `ui_test_env_status` opcional), critério de término, harness, origem e modelo solicitado/resolvido. Sem encaminhar PRD completo, roadmap, outras fases ou histórico inteiro do chat.
+- **Pacote Autocontido de Unidade:** cada worker recebe o contrato `work-unit` completo: `unit_id`, objetivo, papel, `base_commit` (SHA), `worktree_path` (ou `project_root`), `read_files`, `write_files`, dependências e contratos estabilizados, recursos, trechos relevantes da spec/plano, IDs `TC`/`AC`, convenções locais e da stack, comandos/cwd/timeout explícito, diretório de artefatos (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`), campos Apple/Xcode quando aplicável (`derived_data_path` obrigatório e `ui_test_env_status` opcional), critério de término, harness, `model_origin`, `model_requested`, `model_resolved`, `reasoning_origin`, `reasoning_requested` e `reasoning_resolved` do papel, fallbacks autorizados e tentativas restantes. Sem encaminhar PRD completo, roadmap, outras fases ou histórico inteiro do chat.
+- **Auditoria por unidade:** exija no retorno os mesmos campos mais `model_effective` e `reasoning_effective`. Do plano ao relatório, use somente valores efetivos reportados ou `não informado pelo host` se ausentes. Sem controle nativo de esforço, use `não suportado pelo host` para `reasoning_effective`. Preserve a trilha em `ledger.json` e `checkpoint.md` conforme `wave-execution.md`.
 - **Orquestrador Enxuto:** o orquestrador APENAS planeja, despacha, revisa retornos compactos/diffs direcionados, executa `git` merge/stage/commit, atualiza o roadmap e decide o status final. **Não** edite arquivos compartilhados (`.xcodeproj`, DI wiring, editor shell, routers, cola entre features) inline — despache unidades exclusivas de `integration` ao especialista da stack. **Não** implemente features inline quando houver workers disponíveis; se todos os slots estiverem ocupados, enfileire até liberar slot.
 - **Retorno limitado de testes e diagnósticos:** builds, suítes de teste, comparações externas e diagnósticos de logs/`.xcresult` rodam em workers (`test-execution` / `diagnostic`, `write_files: []`) que gravam logs verbosos em disco e retornam resumo limitado (contagens, tabela TC→AC, ≤30 linhas de erro, caminho do artefato analisado e `tested_commit` SHA). Só abra fatias específicas de log ao decidir uma correção.
 
@@ -248,7 +267,7 @@ Workers não fazem stage/commit, não escrevem no roadmap e não delegam novamen
 
 ### Step 6: Mark the feature in progress
 
-Após aplicar padrões/overrides e resolver eventuais incompatibilidades do plano inicial, siga `progress-tracker` para marcar `in-progress` antes da primeira fase, com nota curta sobre a execução. Enquanto houver incompatibilidade de modelo sem fallback autorizado, preserve o roadmap. Se ele não existir, registre o soft-fail e prossiga sem rastreamento, conforme o comportamento existente.
+Após aplicar padrões/overrides e resolver eventuais incompatibilidades do plano inicial, siga `progress-tracker` para marcar `in-progress` antes da primeira fase, com nota curta sobre a execução. Enquanto houver incompatibilidade de modelo ou `reasoning` sem fallback autorizado, preserve o roadmap. Se ele não existir, registre o soft-fail e prossiga sem rastreamento, conforme o comportamento existente.
 
 Do this once, not per phase. Keep the locked window short.
 
@@ -278,7 +297,7 @@ Se a invocação de um agente pré-declarado do plugin falhar por **Modo A** (`s
 
 **7.3 — Implement**
 
-O especialista implementa somente os arquivos da sua unidade com `implementation-model`. `sdd-test-specialist` escreve os testes em unidades separadas com `test-model`. A autoria pode acompanhar a implementação apenas quando se apoia em contratos já estabilizados e não lê o código em edição. Testes embutidos no arquivo de produção exigem autoria sequencial com escopo limitado à seção de testes.
+O especialista implementa somente os arquivos da sua unidade. `sdd-test-specialist` escreve os testes em unidades separadas. Use o modelo e o esforço resolvidos para cada papel. A autoria pode acompanhar a implementação apenas quando se apoia em contratos já estabilizados e não lê o código em edição. Testes embutidos no arquivo de produção exigem autoria sequencial com escopo limitado à seção de testes.
 
 Testes escritos ficam pendentes de execução. Aguarde implementação, autoria e integração antes de executá-los contra o estado conjunto. Pedidos de mudança de contrato ou escopo voltam ao orquestrador para reagendamento; workers não editam arquivos pertencentes a outra unidade.
 
@@ -305,7 +324,7 @@ Missing external dependencies needed only by *tests* (e.g., `OPENAI_API_KEY` una
 
 Discover validation commands at runtime: inspect `package.json` `scripts`, or for non-Node stacks inspect the equivalent (`Makefile`, `pyproject.toml`, `*.csproj`, `pom.xml`, `build.gradle`, `go.mod`, `Cargo.toml`, `vitest.config.*`, `jest.config.*`). The technology specialist knows the canonical commands for its stack — use them. Run the available ones.
 
-Depois que todos os writers retornarem, confira os diffs contra os escopos autorizados e despache novas unidades `test-execution` (janela limpa, `write_files: []`, modelo de testes selecionado; em fallback via `define_subagent`, use exclusivamente `test-runner-worker` com `write_files: []`, gravação de logs/bundles via redirecionamento ou flags de comando no diretório de artefatos da Camada 1, `EnableWriteTools: false` quando `readOnlyShellCapability = desacoplado` ou `EnableWriteTools: true` sob `readOnlyShellCapability = acoplado-a-write-tools` **com auditoria pré/pós-unidade obrigatória do working tree**). Quando `readOnlyShellCapability = acoplado-a-write-tools`, capture `git status --porcelain=v1` + checksum/stat do working tree imediatamente antes e depois da unidade (excluindo o diretório externo de artefatos da Camada 1): zero divergências registra `readonly-shell-elevation` (`unit_id`, `actionability: harness-limitation`) em `ledger.json` e no relatório final; qualquer arquivo criado, modificado ou removido no working tree **invalida imediatamente a unidade como `failed`** (mesmo se os testes tiverem passado), registra os caminhos violadores e `readonly-shell-elevation` (`actionability: harness-limitation`) no `ledger.json` e **bloqueia a aprovação da fase** até reconciliação segura preservando diffs preexistentes (nunca `git reset --hard` cego) e reexecução com integridade comprovada. Inclua comandos, `cwd`, **timeout explícito**, diretório de artefatos (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`), `derived_data_path` (e `ui_test_env_status`, quando aplicável em projetos Xcode) e recursos exclusivos. Em projetos `*.xcodeproj` / `*.xcworkspace`, garanta que `xcodebuild build` / `build-for-testing` e `test-without-building` compartilhem o mesmo `-derivedDataPath` explícito (proibindo reaproveitamento silencioso de DerivedData distinto ou `test-without-building` sem `.xctestrun` válido para o commit atual); diante de `com.apple.LocalAuthentication Code=-4` (`"System authentication is running."`) ou `elementWindow < shield`, classifique apenas `XCUITest` como `Soft-fail` ambiental, execute integralmente `Swift Testing` / `XCTest` não-UI, registre o comando `xcodebuild` reproduzível (com `-derivedDataPath` e `-resultBundlePath`) e nunca marque casos E2E não executados como `passed`. O runner grava logs/bundles em disco, **faz o parse obrigatório** de bundles estruturados (`.xcresult`, JUnit XML, TRX, cobertura) antes de concluir e retorna resumo limitado vinculado ao `tested_commit` SHA. Um bundle não analisado NÃO é evidência válida. O runner não corrige código: falha em produção volta à implementação (em novo worker limpo); falha no teste volta à autoria (em novo worker limpo, `test-author-worker` no fallback `define_subagent`). Aguarde cada correção e reexecute os checks afetados e a validação integrada. A contagem de retries pertence à fase e não reinicia ao trocar de worker/modelo.
+Depois que todos os writers retornarem, confira os diffs contra os escopos autorizados e despache novas unidades `test-execution` (janela limpa, `write_files: []`, modelo e esforço resolvidos para o papel). Em fallback via `define_subagent`, use exclusivamente `test-runner-worker` com `write_files: []`, gravação de logs/bundles via redirecionamento ou flags de comando no diretório de artefatos da Camada 1, `EnableWriteTools: false` quando `readOnlyShellCapability = desacoplado` ou `EnableWriteTools: true` sob `readOnlyShellCapability = acoplado-a-write-tools` **com auditoria pré/pós-unidade obrigatória do working tree**. Quando `readOnlyShellCapability = acoplado-a-write-tools`, capture `git status --porcelain=v1` + checksum/stat do working tree imediatamente antes e depois da unidade (excluindo o diretório externo de artefatos da Camada 1): zero divergências registra `readonly-shell-elevation` (`unit_id`, `actionability: harness-limitation`) em `ledger.json` e no relatório final; qualquer arquivo criado, modificado ou removido no working tree **invalida imediatamente a unidade como `failed`** (mesmo se os testes tiverem passado), registra os caminhos violadores e `readonly-shell-elevation` (`actionability: harness-limitation`) no `ledger.json` e **bloqueia a aprovação da fase** até reconciliação segura preservando diffs preexistentes (nunca `git reset --hard` cego) e reexecução com integridade comprovada. Inclua comandos, `cwd`, **timeout explícito**, diretório de artefatos (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`), `derived_data_path` (e `ui_test_env_status`, quando aplicável em projetos Xcode) e recursos exclusivos. Em projetos `*.xcodeproj` / `*.xcworkspace`, garanta que `xcodebuild build` / `build-for-testing` e `test-without-building` compartilhem o mesmo `-derivedDataPath` explícito (proibindo reaproveitamento silencioso de DerivedData distinto ou `test-without-building` sem `.xctestrun` válido para o commit atual); diante de `com.apple.LocalAuthentication Code=-4` (`"System authentication is running."`) ou `elementWindow < shield`, classifique apenas `XCUITest` como `Soft-fail` ambiental, execute integralmente `Swift Testing` / `XCTest` não-UI, registre o comando `xcodebuild` reproduzível (com `-derivedDataPath` e `-resultBundlePath`) e nunca marque casos E2E não executados como `passed`. O runner grava logs/bundles em disco, **faz o parse obrigatório** de bundles estruturados (`.xcresult`, JUnit XML, TRX, cobertura) antes de concluir e retorna resumo limitado vinculado ao `tested_commit` SHA. Um bundle não analisado NÃO é evidência válida. O runner não corrige código: falha em produção volta à implementação (em novo worker limpo); falha no teste volta à autoria (em novo worker limpo, `test-author-worker` no fallback `define_subagent`). Aguarde cada correção e reexecute os checks afetados e a validação integrada. A contagem de retries pertence à fase e não reinicia ao trocar de worker/modelo.
 
 - **Hard fail** = non-zero exit from lint, typecheck, or unit tests, where the failure is attributable to code this run changed. Retry up to the configured limit (default 3). Each retry reads the error, adjusts the code, re-runs. After the limit, abort the whole run and go to Step 8.
 - **Soft fail** = validation cannot execute in this environment (e2e requiring browser/server not present; integration test requiring an external credential not set; suite explicitly marked non-runnable; command not found). Skip, log under `Soft-fails`, proceed.
@@ -335,7 +354,7 @@ Em abort, cancelamento ou timeout, pare novos despachos e encerre/aguarde todos 
 
 After the last phase commits (or when the run aborted), run an independent verification pass over the whole feature before writing the report. This step exists because per-phase checks can miss regressions, and because AI commonly claims "done" when it isn't.
 
-Com o workspace estável, delegue os comandos de testes a novas unidades `test-execution` usando `test-model`, inclusive nesta verificação final. O orquestrador continua responsável por conferir arquivos, rastreabilidade, evidências e decidir o status. Falha não autoriza o runner a editar fontes. Após correção, descarte evidências anteriores dos checks afetados e valide novamente; comandos da suíte completa podem comprovar os casos de 8.3 se identificarem cada caso no mesmo estado final.
+Com o workspace estável, delegue os comandos de testes a novas unidades `test-execution` com o modelo e o esforço resolvidos para esse papel, inclusive nesta verificação final. O orquestrador continua responsável por conferir arquivos, rastreabilidade, evidências e decidir o status. Falha não autoriza o runner a editar fontes. Após correção, descarte evidências anteriores dos checks afetados e valide novamente; comandos da suíte completa podem comprovar os casos de 8.3 se identificarem cada caso no mesmo estado final.
 
 Perform all of the following — no step is optional:
 
@@ -411,8 +430,10 @@ Branch: <current-branch> | Final SHA: <HEAD SHA>
 Specialist: <agent used, or "none — implemented inline">
 Execução: <solicitada> → <efetiva> | Slots: <totais / workers> | Workers: <limite solicitado/efetivo> | Worktrees: <auto/on/off ou n/a>
 Harness: <nome/variante (6 executores de model-selection.md)> | harnessToolProfile: <valor> | readOnlyShellCapability: <desacoplado | acoplado-a-write-tools | indisponível> | cleanContextParam: <valor> | contextTelemetry: <exposto/heurística> | sessionRollover: <nativo/handoff manual> | subagentToolRegistry: <nativo-compatível | incompatível-claude-tools | silent-tool-starvation | não-aplicável> | dynamicSubagentFallback: <valor>
-Modelo de programação: <origem: default/preference/explicit> | <solicitado> → <ID resolvido> → <efetivo ou não informado pelo host>
-Modelo de testes: <origem: default/preference/explicit> | <solicitado> → <ID resolvido> → <efetivo ou não informado pelo host>
+Planejamento interativo (--model-plan): ativado (fonte: <discovery_source>) | desativado (padrão inherit)
+Por papel/grupo (detalhe divergências por unit_id):
+  Modelo: model_origin=<default/preference/explicit> | model_requested=<valor> → model_resolved=<valor> → model_effective=<ID ou não informado pelo host>
+  Esforço: reasoning_origin=<default/preference/explicit> | reasoning_requested=<valor> → reasoning_resolved=<valor> → reasoning_effective=<nível, não suportado pelo host ou não informado pelo host>
 Contexto e Checkpoint: <folga mínima observada ou heurística> | Camada 1: <git-common-dir>/sdd-runs/<run-id>/ | Camada 2: <caminho ou desativada>
 Unidades: <ID, fase, papel, dependências, agente, worker_id, commit base/testado, estado, TC/ACs e artefatos analisados>
 Fallbacks: <limitação de host/modelo/concorrência ou nenhum>
@@ -480,7 +501,7 @@ If aborted, the report still lists whatever committed phases achieved and clearl
 - Apresentar o plano inicial (com referência aos 6 harnesses executores de `model-selection.md` e capacidades detectadas do host, incluindo `harnessToolProfile`, `readOnlyShellCapability`, `subagentToolRegistry` e `dynamicSubagentFallback`) e aplicar herança nos papéis sem preferência; validar overrides conforme o harness e resolver incompatibilidades antes de iniciar. Não perguntar por modelos ausentes nem repetir escolhas válidas.
 - Diante de **Modo A** (`unknown component: tool "<Nome>" not found in registry`, `incompatível-claude-tools`) ou **Modo B** (`silent-tool-starvation`: agente pré-declarado sem `tools:` instanciado apenas com `read_file`) com `define_subagent` disponível (`dynamicSubagentFallback = disponível (define_subagent)`), acionar imediatamente `define_subagent` com os workers sem colisão (`spec-builder-worker`, `<stack>-specialist-worker`, `test-author-worker`, `prd-reviewer-worker`, `diagnostic-readonly-worker`, `test-runner-worker`, `diagnostic-shell-worker`), preservando `model: inherit` (ou override válido), janela limpa, reciclagem de slot, teto `min(max-workers, workerSlotCap)` e contrato `work-unit`, e registrar `tool-registry-fallback` (separado de `readonly-shell-elevation`) em **Desvios de Orquestração** (`ledger.json` e relatório final) com `unit_id`, `actionability` (`user-action` | `harness-limitation`), `reason` e `requeue_opportunity` completo (`python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`).
 - Quando `readOnlyShellCapability = acoplado-a-write-tools` em unidades `write_files: []` (`test-runner-worker` e `diagnostic-shell-worker` com `EnableWriteTools: true`), executar obrigatoriamente **auditoria pré/pós-unidade do working tree** (`git status --porcelain=v1` + checksum/stat antes e depois, excluindo Camada 1), registrar `readonly-shell-elevation` (`unit_id`, `actionability: harness-limitation`) e, diante de qualquer mutação, invalidar imediatamente a unidade como `failed` e bloquear a aprovação da fase sem `git reset --hard` cego.
-- Aplicar `implementation-model` e `test-model` pela seleção real do host e registrar solicitado/resolvido/efetivo; prompt com nome de modelo não comprova troca.
+- Bloquear imediatamente `--model-plan` sem interação (`MP001`, Passo 1). Revalidar e aplicar o par do papel pelo mecanismo nativo a cada despacho, inclusive diagnóstico, fallback dinâmico, retries e verificação final.
 - Commit 1 per phase (default), staging only the files that phase touched.
 - Match the project's recent commit-message style.
 - Adapt to minor spec/code divergences; log every adaptation under `Deviations`.
@@ -492,6 +513,7 @@ If aborted, the report still lists whatever committed phases achieved and clearl
 - Update the roadmap exactly once at Step 9, through the `progress-tracker` write protocol.
 
 **Never:**
+- Simular modelo ou esforço de raciocínio (`reasoning`) via texto no prompt, alterar perfis compartilhados ou substituir silenciosamente uma escolha por `inherit`, inclusive por timeout.
 - Claim the run is `success` when Step 8 found regressions, missing-from-spec items, or unresolved failures — even if every phase individually committed clean.
 - Skip the AC report or its traceability (immutable core).
 - Skip Step 8 (Final Verification) or Step 9 (Roadmap Update).
@@ -531,13 +553,23 @@ Free-form instructions at the end of the invocation override defaults. Examples:
 - **Specialist**: `use the java specialist`, `don't use subagents`.
 - **Execução**: `execution=parallel`, `execution=sequential`, `run everything sequentially`.
 - **Concorrência**: `max-workers=2`, `no máximo 2 agentes` (inteiro positivo; padrão 3).
-- **Modelo de programação**: `implementation-model=inherit` ou ID confirmado no harness. Aplica à implementação e integração, inclusive correções.
-- **Modelo de testes**: `test-model=inherit` ou ID confirmado no harness. Aplica à autoria, execução de testes e diagnóstico, inclusive verificação final. Papéis sem preferência usam `inherit` sem pergunta adicional.
+- **Modelo e esforço de raciocínio** por papel ou grupo, por `--model-plan` ou diretamente pelas chaves abaixo.
 - **Worktrees (Wave Mode)**: `worktrees=auto` (padrão automático em ondas/múltiplas features), `worktrees=on`, `worktrees=off` / `sem worktrees`.
 - **Relatório sanitizado opt-in (Camada 2)**: `save-run-report` (exporta para `docs/sdd-runs/<run-id>/`) ou `save-run-report=<caminho>`.
 - **External services**: `stub OpenAI`, `assume empty response for missing APIs` — stubs apply ONLY in test code; production modules keep the real call.
 
-Overrides não reconhecidos/contraditórios mantêm o padrão e são registrados em `Overrides ignored`, exceto escolhas de modelo, que seguem a resolução/fallback de `model-selection.md`. A ausência de preferência aplica `inherit`; não autoriza substituir uma escolha explícita nem rotear automaticamente entre modelos.
+| Escopo | Modelo (`inherit` ou ID) | Esforço (`inherit` ou nível) |
+| --- | --- | --- |
+| `spec` | `spec-model` | `spec-reasoning` |
+| `implementation` e grupo programação (inclui `integration` e, só no pipeline contínuo, `spec`) | `implementation-model` | `implementation-reasoning` |
+| `integration` | `integration-model` | `integration-reasoning` |
+| `test-authoring` | `test-authoring-model` | `test-authoring-reasoning` |
+| `test-execution` | `test-execution-model` | `test-execution-reasoning` |
+| `diagnostic` | `diagnostic-model` | `diagnostic-reasoning` |
+| testes (`test-authoring`, `test-execution`, `diagnostic`) | `test-model` | `test-reasoning` |
+| todos (seis papéis) | `all-models` | `reasoning` |
+
+**Precedência por campo** — papel individual > grupo específico > todos > escolha interativa confirmada (origem `explicit` nos quatro casos) > preferência aceita (`preference`) > `inherit` (`default`). Cada override afeta somente seu escopo. Papéis sem escolha ou preferência permanecem em `inherit`. Nenhum override nem `--model-plan` altera o modelo ou o esforço de raciocínio do orquestrador principal. Siga o Passo 3 para conflitos e registre opções desconhecidas em `Overrides ignored`.
 
 **Immutable core**: the AC checklist with its traceability to the PRD, and the roadmap update, cannot be overridden.
 
@@ -569,11 +601,16 @@ Overrides não reconhecidos/contraditórios mantêm o padrão e são registrados
 
 **Conflitos inesperados entre unidades**: pare e aguarde os workers envolvidos, preserve alterações preexistentes e diffs válidos, reconcilie com um único escritor e revalide. Não faça reset/revert geral. Registre o incidente em `Deviations` e reagende as unidades afetadas em sequência.
 
-**Override/preferência incompatível ou indisponível**: siga `model-selection.md`; use fallback autorizado ou peça alternativa. Sem interação, retorne bloqueio claro sem espera indefinida. Não substitua a escolha por herança apenas emitindo aviso. Registre origem e solicitado/resolvido/efetivo para os dois papéis.
+**Bloqueios de modelo e `reasoning`** — se houver pendência sem canal de interação, retorne `blocked` ao solicitante sem aguardar resposta. É proibido simular modelo ou esforço de raciocínio no texto do prompt.
+
+- `MP001` — com `--model-plan` em CI/batch sem interação, aplique o Passo 1 antes de qualquer escrita.
+- `MP002` (modelo) ou `MP003` (`reasoning`) — bloqueie imediatamente o despacho incompatível e informe papel, valor solicitado, motivo e alternativas reais. Só retome com ajuste ou fallback autorizado e validado.
+- `MP004` — informe no plano a ausência de controle nativo de esforço. Para nível diferente de `inherit`, bloqueie até confirmação explícita de prosseguir sem controle ou ajuste para `inherit`.
+- `MP005` — sem catálogo consultável, rotule a matriz como “referência informativa (acesso da conta não verificado)”. Bloqueie override não verificável até confirmação explícita ou ajuste, sem dispensar a validação real nem executar trabalho de sondagem.
 
 **Sem seleção por worker, sem preferência incompatível**: informe a herança efetiva e prossiga sem pergunta de modelo, respeitando as restrições de isolamento/execução do fluxo.
 
-**Host sem concorrência ou sem delegação aninhada**: mantenha a orquestração na sessão principal quando possível; caso contrário, ofereça execução em sequência/inline e registre o modo efetivo. Mudança de modelo em relação à escolha aceita exige resolução conforme `model-selection.md`. Testes e verificação final continuam obrigatórios.
+**Host sem concorrência ou sem delegação aninhada**: mantenha a orquestração na sessão principal quando possível; caso contrário, ofereça execução em sequência/inline e registre o modo efetivo. Mudança de modelo ou esforço em relação à escolha aceita exige resolução conforme `model-selection.md`. Testes e verificação final continuam obrigatórios.
 
 **Roadmap locked by another agent**: retry per the `progress-tracker` protocol. If the lock is stale, report it and ask before removing. Never bypass the lock silently.
 
@@ -593,6 +630,6 @@ Overrides não reconhecidos/contraditórios mantêm o padrão e são registrados
 
 **PRD has no AC content for this feature**: proceed with empty AC checklist and note under soft-fails.
 
-**PRD has no dependency content**: skip Step 4 and proceed.
+**PRD sem dependências** — pule apenas o Passo 4.1.
 
 **Commit-message style is inconsistent in recent history**: fall back to `feat(F<ID>): <phase name>`.

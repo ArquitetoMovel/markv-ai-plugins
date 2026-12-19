@@ -55,16 +55,32 @@ São instruções interpretadas pela skill (não flags globais de CLI nem altera
 | `execution=parallel\|sequential` | `parallel` | Em `parallel`, agenda workers concorrentes até o teto do pool; em `sequential`, mantém no máximo 1 worker ativo por vez preservando janelas limpas e barreiras do DAG. |
 | `max-workers=N` | `3` | Inteiro positivo que limita apenas **workers simultaneamente ativos** no pool único (`spec-worker` + `work-unit`). Teto efetivo: `min(N, workerSlotCap)`. |
 | `worktrees=auto\|on\|off` | `auto` | Controla o isolamento por Git worktree na fase `dev_running`: `auto` e `on` criam worktrees por feature a partir do `base_commit` estável; `off` serializa a implementação na branch de integração sem criar worktrees. |
-| `implementation-model=inherit\|<ID>` | `inherit` | Modelo aplicado aos papéis `spec-worker`, `implementation` e `integration` (inclusive retries e correções). Não altera o modelo do orquestrador. |
-| `test-model=inherit\|<ID>` | `inherit` | Modelo aplicado aos papéis `test-authoring`, `test-execution` e `diagnostic` (inclusive Passo 4.2 e verificação final Passo 8). Não altera o modelo do orquestrador. |
+| `--model-plan` | desativado | Planejamento interativo opt-in de modelo e esforço de raciocínio (`reasoning`) para o pool único. |
+| `implementation-model=<ID>`, `implementation-reasoning=<nível>` | `inherit` | Grupo programação, incluindo `implementation`, `integration` e `spec` neste pipeline. |
+| `test-model=<ID>`, `test-reasoning=<nível>` | `inherit` | Grupo testes, incluindo `test-authoring`, `test-execution` e `diagnostic`. |
+| `all-models=<ID>`, `reasoning=<nível>` | `inherit` | Grupo todos, cobrindo os seis papéis. |
+| `spec-model=<ID>`, `spec-reasoning=<nível>` | `inherit` | Só `spec` (`spec-worker`). |
+| `integration-model=<ID>`, `integration-reasoning=<nível>` | `inherit` | Só `integration`. |
+| `test-authoring-model=<ID>`, `test-authoring-reasoning=<nível>` | `inherit` | Só `test-authoring`. |
+| `test-execution-model=<ID>`, `test-execution-reasoning=<nível>` | `inherit` | Só `test-execution`, inclusive no Passo 8. |
+| `diagnostic-model=<ID>`, `diagnostic-reasoning=<nível>` | `inherit` | Só `diagnostic`, inclusive no Passo 4.2. |
 | `scope=local-only` | desativado | Autoriza execução local restrita a features independentes quando o repositório contém `docs/solutions/<id>/solution.json` (Cenário 4 do Passo 0). |
 | `save-run-report[=<caminho>]` | desativado | Ativa a exportação sanitizada opt-in da Camada 2 (`docs/sdd-runs/<run-id>/` ou `<caminho>` informado), sem expor artefatos brutos da Camada 1. |
+
+Todas as chaves de modelo e `reasoning` aceitam `inherit`. Sem `--model-plan`, preserve
+`implementation-model=inherit`, `test-model=inherit` e `reasoning=inherit` por padrão,
+sem perguntas obrigatórias nem bloqueio por ausência de escolhas. Nenhuma opção altera
+o modelo ou o esforço de raciocínio do orquestrador principal.
 
 Equivalentes em linguagem natural (ex.: `modo sequencial`, `no máximo 2 agentes`, `sem worktrees`, `apenas local`) são aceitos seguindo a precedência de [parallel-execution.md](../feature-builder/references/parallel-execution.md) e [model-selection.md](../feature-builder/references/model-selection.md). **Núcleo imutável:** a validação final (Passo 8), a rastreabilidade de critérios de aceite e a atualização canônica do roadmap não podem ser desativados por overrides.
 
 ---
 
 ## Passo 1: Pré-voo, Capacidades do Harness, Plano Inicial e Fallback `define_subagent`
+
+Após o Passo 0, se houver `--model-plan` sem interação, vá direto ao bloqueio
+`MP001` da Seção 1.3. Até concluir a validação, trabalhe somente em memória,
+sem abrir workers nem criar a Camada 1.
 
 ### 1.1 Leitura do PRD, Validação do Grafo e Roadmap
 
@@ -78,7 +94,10 @@ Equivalentes em linguagem natural (ex.: `modo sequencial`, `no máximo 2 agentes
 
 ### 1.2 Pré-checagem de Ambiente (Passo 4.2)
 
-Execute a pré-checagem de toolchains, runtimes, simuladores, serviços e assinatura exigidos pelo projeto delegando uma unidade rápida somente leitura (`role=diagnostic`, `write_files: []`, janela limpa) conforme o Passo 4.2 de [feature-builder](../feature-builder/SKILL.md).
+Identifique as toolchains, runtimes, simuladores, serviços e requisitos de assinatura
+do projeto. Reserve a execução do Passo 4.2 de [feature-builder](../feature-builder/SKILL.md)
+para o fim da Seção 1.4, em unidade somente leitura (`role=diagnostic`, `write_files: []`,
+janela limpa). Ao executá-la, siga estas regras.
 
 - Registre imediatamente toolchains ou serviços indisponíveis como `Soft-fail` conhecido no Plano Inicial e no `ledger.json`.
 - **Projetos Apple/Xcode (`*.xcodeproj` / `*.xcworkspace`):** aplique integralmente as regras do Passo 4.2 de [feature-builder](../feature-builder/SKILL.md):
@@ -98,20 +117,60 @@ Detecte e registre obrigatoriamente as **8 capacidades operacionais** de [model-
 7. `subagentToolRegistry` (`nativo-compatível`, `incompatível-claude-tools`, `silent-tool-starvation`, `não-aplicável`)
 8. `dynamicSubagentFallback` (`disponível (define_subagent)`, `disponível (<primitiva>)`, `indisponível`)
 
-Aplique a política de modelos:
-- `implementation-model=inherit` (cobrindo `spec-worker`, `implementation` e `integration`) e `test-model=inherit` (cobrindo `test-authoring`, `test-execution` e `diagnostic`) são os padrões documentados (`origem: default`).
-- A ausência de preferência de modelo **nunca bloqueia** o início; apresente o Plano Inicial e prossiga com `inherit`.
-- Somente overrides/preferências incompatíveis ou contradições sem fallback autorizado bloqueiam o início (antes de qualquer escrita ou marcação `in-progress`).
+Aplique a Seção 6 de [model-selection.md](../feature-builder/references/model-selection.md)
+antes do diagnóstico, de iniciar `spec`, criar ou editar arquivos ou marcar `in-progress`.
+
+1. Com `--model-plan` em **execução não interativa, CI ou batch sem canal de pergunta**,
+   mesmo com overrides, retorne bloqueio imediato `MP001`, sem aguardar descoberta,
+   criar ou editar arquivos ou alterar o roadmap. Use o payload da Seção 6.5 com
+   harness, fonte e opções já disponíveis (se houver). Inclua
+   exemplos da tabela para reexecução sem a flag, como `spec-model=<ID> spec-reasoning=<nível>`
+   e `implementation-model=<ID> test-model=<ID> reasoning=<nível>`.
+2. Com `--model-plan` em sessão interativa, consulte o catálogo primeiro pela sessão
+   (`session`), depois pela CLI/configuração local documentada sem credenciais
+   (`cli-local-config`) e, só na ausência de catálogo, pela matriz informativa
+   (`informative-reference`).
+   Identifique esta última como “referência informativa (acesso da conta não verificado)”.
+3. Nesse fluxo interativo, exiba harness, fonte de descoberta, modelos e níveis de
+   `reasoning` disponíveis ou ausência de controle nativo. Faça
+   **uma única coleta** para todo o DAG, com overrides pré-preenchidos. Ofereça modelo e/ou nível
+   por papel (inclusive `implementation` isolado), por grupo (programação, testes ou
+   todos) ou `inherit`. Não repita a seleção por feature, etapa ou worker.
+4. **Com ou sem a flag**, resolva cada campo separadamente. A precedência é papel
+   individual > grupo específico > todos > escolha interativa confirmada (origem
+   `explicit` para essas escolhas) > preferência aceita (`preference`) > `inherit`
+   (`default`). Papéis não alterados mantêm `inherit`.
+5. Valide cada par contra o mecanismo real do harness (parâmetro nativo por chamada
+   ou perfil validado). É proibido simular modelo ou `reasoning` via texto no prompt.
+   Modelo incompatível (`MP002`) ou nível incompatível (`MP003`) bloqueia o despacho
+   afetado. Informe papel, valor solicitado, motivo e alternativas reais, sem substituir
+   silenciosamente por `inherit`. Sem controle nativo, registre `não suportado pelo host`
+   em `reasoning_effective`. Nível explícito diferente de `inherit` nesse caso (`MP004`)
+   ou override não verificável na referência informativa (`MP005`) exige confirmação
+   explícita ou ajuste. Em caso de bloqueio, não avance à Seção 1.4. Sem interação,
+   retorne `blocked` sem esperar.
 
 ### 1.4 Plano Inicial Consolidado
 
-Antes do primeiro despacho mutável, apresente um plano conciso contendo:
+Após a validação, apresente o plano antes do primeiro despacho ou escrita.
+
 - Escopo resolvido, grafo de elegibilidade inicial (`spec` vs. `dev`, Foundations sequenciais e eventuais features `blocked` por ciclo, dependência faltante ou `scope=local-only`).
 - Política de concorrência (`execution`, `max-workers`, `workerSlotCap`), estratégia de worktrees (`auto|on|off`) e ordem de prioridade WIP (`verifying` > `integrating` > `dev_running` > `spec_ready` > `spec_running`).
-- As **8 capacidades detectadas do harness** (`harnessToolProfile`, `readOnlyShellCapability`, `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback`) e os modelos por papel com origem (`default`, `preference` ou `explicit`), solicitado e resolvido.
-- `Soft-fails` ambientais detectados no Passo 4.2 e caminho da Camada 1 (`<git-common-dir>/sdd-runs/<run-id>/`).
+- As **8 capacidades detectadas do harness** (`harnessToolProfile`, `readOnlyShellCapability`, `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback`).
+- `Planejamento interativo (--model-plan): ativado (fonte: <session|cli-local-config|informative-reference>) | desativado (padrão inherit)`.
+- Para cada um dos seis papéis, `modelo=<model_origin/model_requested/model_resolved/model_effective>` e
+  `reasoning=<reasoning_origin/reasoning_requested/reasoning_resolved/reasoning_effective>`.
+  Use `não informado pelo host` para o efetivo ainda desconhecido.
+- Caminho da Camada 1 (`<git-common-dir>/sdd-runs/<run-id>/`).
+
+Agora inicialize a Camada 1 e execute a pré-checagem da Seção 1.2 conforme a política
+de `diagnostic`. Incorpore os resultados e `Soft-fails` ao plano antes do primeiro
+despacho mutável.
 
 ### 1.5 Protocolo Oficial de Fallback via `define_subagent`
+
+Revalide o par do papel antes de qualquer fallback. A troca de ferramentas não
+autoriza descartar overrides nem simular sua aplicação inline.
 
 Aplique deterministicamente o protocolo de resolução e override de [parallel-execution.md](../feature-builder/references/parallel-execution.md) diante de **qualquer um dos dois modos de incompatibilidade em runtime**:
 - **Modo A — Rejeição explícita no registro (`subagentToolRegistry = incompatível-claude-tools`):** erro retornado pelo host ao instanciar agente pré-declarado com o gatilho literal `unknown component: tool "<Nome>" not found in registry` (ou variante equivalente de ferramenta desconhecida).
@@ -150,8 +209,15 @@ Consulte [dag-scheduler.md](references/dag-scheduler.md) para a especificação 
 
 - **Arquitetura plana (zero aninhamento):** o orquestrador na sessão raiz conduz todo o loop do DAG. **Nunca** despache `sdd-spec-builder` ou `sdd-feature-builder` como sub-orquestradores que tentem abrir netos.
 - **Pool único de workers:** um único orçamento `min(max-workers, workerSlotCap)` (ou `1` em `execution=sequential`) é compartilhado entre:
-  - **`spec-worker`:** executa Steps 1–6 + *Auto-Accept Policy* de [spec-builder](../spec-builder/SKILL.md) para uma única feature, realizando seu próprio **Pattern Discovery em duas camadas** sobre o `HEAD` atual, escrevendo exclusivamente `docs/<ID>-<kebab>/{spec.md,plan.md,tests.md}` e retornando resumo compacto. Usa `implementation-model` e é **proibido** de tocar em `docs/prd_map_progress.json` ou commitar.
+  - **`spec-worker`:** executa Steps 1–6 + *Auto-Accept Policy* de [spec-builder](../spec-builder/SKILL.md) para uma única feature, realizando seu próprio **Pattern Discovery em duas camadas** sobre o `HEAD` atual, escrevendo exclusivamente `docs/<ID>-<kebab>/{spec.md,plan.md,tests.md}` e retornando resumo compacto. Usa a política de `spec` e é **proibido** de tocar em `docs/prd_map_progress.json` ou commitar.
   - **Workers `work-unit`:** executam unidades `implementation`, `integration`, `test-authoring`, `test-execution` e `diagnostic` sob o contrato [work-unit](../work-unit/SKILL.md) e as regras de [parallel-execution.md](../feature-builder/references/parallel-execution.md).
+- **Pacote Autocontido de `spec-worker` e `work-unit`:** a cada despacho, inclusive
+  retries, revalide e aplique nativamente o par do papel. Envie `model_origin`,
+  `model_requested`, `model_resolved`, `reasoning_origin`, `reasoning_requested` e
+  `reasoning_resolved`. O worker nunca troca nem simula seu modelo ou `reasoning`.
+  No retorno, confira esses campos e registre `model_effective` e `reasoning_effective`
+  conforme o host, usando `não informado pelo host` quando omitidos ou
+  `não suportado pelo host` para esforço sem controle nativo.
 - **Janela limpa e reciclagem de slot:** todo worker nasce em contexto vazio não bifurcado (`cleanContextParam`), recebe um pacote autocontido sem histórico do chat pai e é **aposentado** ao concluir sua unidade para reciclar o slot. É proibido reutilizar um worker entre features ou entre papéis (`spec-worker` → `implementation` → `test-authoring` → `test-execution` → `diagnostic`).
 
 ### 2.2 Máquina de Estados e Prioridade WIP
@@ -184,7 +250,7 @@ verifying  >  integrating  >  dev_running  >  spec_ready  >  spec_running
 
 Seguindo [wave-execution.md](../feature-builder/references/wave-execution.md) e [dag-scheduler.md](references/dag-scheduler.md):
 - Todo estado operacional vive na **Camada 1** em `<git-common-dir>/sdd-runs/<run-id>/` (`ledger.json`, `checkpoint.md`, `run-summary.md`, `metrics.json`, `artifacts/`), invisível ao `git status` e **nunca** adicionado ao stage Git.
-- O `ledger.json` é estritamente retrocompatível com `feature-builder`, adicionando os campos aditivos `pipeline_mode`, `feature_states` e `units[].stage`.
+- O `ledger.json` é estritamente retrocompatível com `feature-builder`, com `pipeline_mode`, `feature_states`, `units[].stage`, `model_plan` opcional e auditoria de `model_*` e `reasoning_*` por tentativa.
 - **Governança de contexto:** monitore a folga de contexto a cada ciclo do loop:
   - **≤ 30% de contexto livre** (ou limiar heurístico equivalente) → grave/atualize `checkpoint.md` e `ledger.json`.
   - **≤ 20% de contexto livre** → pare novos despachos, aguarde convergência segura das unidades ativas, atualize `checkpoint.md` e acione rollover limpo (`sessionRollover`) para nova sessão de orquestrador retomar exatamente do estado persistido.
@@ -212,7 +278,7 @@ O orquestrador raiz é o **único escritor** de operações Git (`add`, `commit`
    - Conduza as fases de `plan.md` conforme Steps 5 e 7 de [feature-builder](../feature-builder/SKILL.md): detecte a stack por unidade, despache unidades `work-unit` (`implementation`, `integration`, `test-authoring`, `test-execution`) no pool compartilhado, valide cada fase (hard-fail com até 3 retries, soft-fail e falhas pré-existentes) e commite fase a fase no worktree/branch da feature.
 3. **Convergência, Verificação Final e Fechamento Incremental (`integrating` → `verifying` → `done`):**
    - **Integração serializada (`integrating`):** execute `git merge --no-ff` da branch da feature na branch de integração, um merge por vez. Conflitos ou arquivos compartilhados (`.xcodeproj`, wiring DI, rotas, manifestos, schemas globais) **nunca** são editados inline pelo orquestrador — despache uma unidade exclusiva `integration` ao especialista da stack.
-   - **Verificação final independente (`verifying`):** execute o Passo 8 de [feature-builder](../feature-builder/SKILL.md) integralmente sobre o `HEAD` final integrado: suíte completa via nova unidade `test-execution` (`write_files: []`, `test-model`), Component Overview walk-through (8.2), re-check de TCs e ACs com parse obrigatório de bundles estruturados e reconciliação pelo mesmo `tested_commit` SHA (8.3), e smoke check de ambiente quando aplicável (8.4).
+   - **Verificação final independente (`verifying`):** execute o Passo 8 de [feature-builder](../feature-builder/SKILL.md) integralmente sobre o `HEAD` final integrado: suíte completa via nova unidade `test-execution` (`write_files: []`, política de `test-execution`), Component Overview walk-through (8.2), re-check de TCs e ACs com parse obrigatório de bundles estruturados e reconciliação pelo mesmo `tested_commit` SHA (8.3), e smoke check de ambiente quando aplicável (8.4).
    - **Limpeza e fechamento incremental (`done`):** somente após o Passo 8.5 resultar em `success`, remova o worktree e a branch temporária (`git worktree remove <worktree_path>` e `git branch -d sdd/<run-id>/<feature-id>`), marque `status: done` (e registre `decisions` transversais) sob lock POSIX no roadmap, e reavalie imediatamente o DAG para liberar dependentes (`deps(Fy) ⊆ done`) no próximo tick do agendador.
 
 ### 3.2 Isolamento de Falhas e Propagação Seletiva de `blocked`
@@ -239,7 +305,7 @@ Somente quando `save-run-report[=<caminho>]` tiver sido informado, exporte a có
 
 Apresente no chat o relatório consolidado contendo:
 1. **Resumo do Pipeline:** alvo, `run-id`, branch de integração, `HEAD` final, modo efetivo (`parallel|sequential`), `max-workers` / `workerSlotCap`, worktrees (`auto|on|off`), caminhos Camada 1 / Camada 2 e métricas de contexto/checkpoints/rollovers.
-2. **Capacidades do Harness e Modelos:** as **8 capacidades** (`harnessToolProfile`, `readOnlyShellCapability`, `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback`), mais origem (`default`, `preference`, `explicit`) e modelos **solicitado → resolvido → efetivo** (ou `não informado pelo host`) para programação (`spec-worker`/`implementation`/`integration`) e testes (`test-authoring`/`test-execution`/`diagnostic`).
+2. **Capacidades do Harness e Modelos:** as **8 capacidades** (`harnessToolProfile`, `readOnlyShellCapability`, `workerSlotCap`, `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback`), a situação de `--model-plan` e a fonte. Por papel, apresente modelo (`model_origin`, `model_requested`, `model_resolved`, `model_effective`) e esforço (`reasoning_origin`, `reasoning_requested`, `reasoning_resolved`, `reasoning_effective`). Distinga tentativas com resultados diferentes e preserve os literais `não informado pelo host` e `não suportado pelo host` quando aplicáveis.
 3. **Status por Feature:** tabela com `ID`, estado final no DAG (`done` / `blocked`), `status` no roadmap (`done` / `in-progress` / `todo`), `specPath`, commits de spec e implementação na branch de integração e resumo dos critérios de aceite (✓ / ✗ / —) com rastreabilidade TC→AC vinculada ao `tested_commit` SHA.
 4. **Desvios (obrigatoriamente separados):**
    - **Adaptações de Spec/Código:** divergências estruturais legítimas absorvidas durante a implementação.
@@ -255,7 +321,7 @@ Apresente no chat o relatório consolidado contendo:
 - Executar o **Passo 0** (sonda de `docs/solutions/*/solution.json` e diretório neutro) **antes** de ler `docs/PRD.md`, abrir workers ou tocar no roadmap, respeitando precedência absoluta de `solution-builder`.
 - Manter um **único orquestrador na sessão raiz** conduzindo o agendador DAG plano e um **pool único** `min(max-workers, workerSlotCap)` compartilhado entre `spec-worker` e `work-unit`, com janela limpa (`cleanContextParam`) e reciclagem de slot ao concluir cada unidade.
 - Impor a ordem estrita de prioridade WIP (`verifying` > `integrating` > `dev_running` > `spec_ready` > `spec_running`) e as duas barreiras formais: `spec(Fx)` só após todas as `deps(Fx)` em `done` na branch principal (e Foundations sequenciais em greenfield/Partial Foundation); `dev(Fx)` liberado imediatamente após `spec(Fx)` validada, registrada em `specPath` e commitada.
-- Executar o Passo 4.2 em unidade `diagnostic` (`diagnostic-shell-worker`, `write_files: []`), detectar as **8 capacidades do harness** (incluindo `harnessToolProfile` e `readOnlyShellCapability`) e apresentar o Plano Inicial com `inherit` padrão sem perguntar por modelos ausentes.
+- Detectar as **8 capacidades do harness** (incluindo `harnessToolProfile` e `readOnlyShellCapability`), validar modelo e `reasoning` e apresentar o Plano Inicial antes do Passo 4.2 (`diagnostic-shell-worker`, `write_files: []`). Registrar `reasoning_origin`, `reasoning_requested`, `reasoning_resolved` e `reasoning_effective` por papel junto aos campos de modelo no plano, na Camada 1 e no Relatório Final.
 - Diante do Modo A (`unknown component: tool "<Nome>" not found in registry`, `subagentToolRegistry = incompatível-claude-tools`) ou do Modo B (`silent-tool-starvation`: agente pré-declarado sem `tools:` instanciado apenas com `read_file`) com `dynamicSubagentFallback = disponível (define_subagent)`, acionar imediatamente `define_subagent` com o mapeamento sem colisão (`spec-builder-worker`, `<stack>-specialist-worker`, `test-author-worker`, `prd-reviewer-worker`, `diagnostic-readonly-worker`, `test-runner-worker`, `diagnostic-shell-worker`), executando auditoria pré/pós-unidade do working tree (`git status --porcelain=v1` + checksum/stat) em toda unidade `write_files: []` sob `readOnlyShellCapability = acoplado-a-write-tools` (invalidando imediatamente como `failed` sem `git reset --hard` cego em caso de mutação), separando `readonly-shell-elevation` (`actionability: harness-limitation`) de `tool-registry-fallback` no `ledger.json` e em **Desvios de Orquestração** com `unit_id`, `actionability`, `reason` e comando completo em `requeue_opportunity` (`python3 sdd-builder/scripts/antigravity_packaging.py --export-bundle ~/.gemini/config/plugins/sdd-builder-plugin --force`).
 - Serializar no orquestrador todas as escritas do roadmap (lock POSIX `mkdir docs/prd_map_progress.lock`), commits (stage explícito), criação/remoção de worktrees e `git merge --no-ff`, fechando cada feature incrementalmente após o Passo 8 (`test-execution` no `HEAD` final com parse de bundles e mesmo `tested_commit` SHA).
 - Isolar falhas por ramo do DAG: manter `status: todo` sem `specPath` em falha de `spec(Fx)`, manter `status: in-progress` com `note` em hard-fail de `dev(Fx)` e propagar `blocked` apenas aos dependentes diretos/transitivos, mantendo ramos independentes em execução.
