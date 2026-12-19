@@ -10,8 +10,10 @@ global: janelas de PRD/SPEC/feature/integração e workers internos compartilham
 sem multiplicar `max-workers` por feature. Reserve espaço para filhos antes de abrir
 coordenadores. `workerSlotsGranted` limita o lote interno. Sem delegação aninhada, a
 janela `feature-plan` retorna unidades e termina; o root despacha workers diretamente,
-converge e usa outra janela `feature-review`. Sem contexto isolado, persista handoff
-`blocked`; não aplique o fallback inline descrito abaixo para single-project.
+converge e usa outra janela `feature-review`. Sem contexto isolado — ou diante de erro
+de registro de ferramentas com `dynamicSubagentFallback = indisponível` — interrompa
+imediatamente e persista handoff `blocked` para nova sessão isolada; não aplique o
+fallback inline descrito abaixo para single-project.
 
 Etapas mutáveis no mesmo `gitRoot` usam uma concessão exclusiva; workers da mesma fase
 compartilham seu token. Publicação das réplicas também reserva o Git e aguarda writers
@@ -62,6 +64,38 @@ ele aplica `feature-builder` na sessão atual e despacha os workers diretamente.
 único orquestrador da etapa 3. Se a restrição só for descoberta dentro de um subagente,
 reavalie com o usuário a execução inline e a herança de modelo quando diferirem do plano
 aceito; não abra outra árvore de agentes nem dispense testes.
+
+## Protocolo Oficial de Fallback via `define_subagent`
+
+Quando um host expõe delegação dinâmica de subagentes mas rejeita o conjunto de ferramentas declarado em um agente estático do plugin, aplique o protocolo determinístico abaixo em vez de degradar silenciosamente para execução inline.
+
+- **Gatilho literal:** erro de construção de executor ou resolução de ferramentas ao invocar um agente pré-declarado do plugin, como `unknown component: tool "<Nome>" not found in registry` (por exemplo, ferramentas Claude Code `Read`, `Glob`, `Grep`, `Write`, `Edit`, `Bash`, `Task` em harnesses como Antigravity CLI).
+
+### Matriz de Decisão (`subagentToolRegistry` × `dynamicSubagentFallback`)
+
+| `subagentToolRegistry` | `dynamicSubagentFallback` | Contexto | Ação obrigatória |
+| --- | --- | --- | --- |
+| `compatível` | qualquer | qualquer | Invocar normalmente o agente pré-declarado do plugin. |
+| `incompatível` (ou erro `unknown component: tool "<Nome>" not found in registry` em despacho) | `disponível (define_subagent)` | single-project ou `mode=solution` | Acionar imediatamente `define_subagent` com o worker equivalente do papel na tabela abaixo, preservando paralelismo, `model: inherit` (ou override válido), janela limpa e reciclagem de slots. Registrar `tool-registry-fallback` em **Desvios de Orquestração** (`ledger.json` e relatório final). **NÃO** degradar para inline. |
+| `incompatível` (ou erro literal em despacho) | `indisponível` | **single-project** | Registrar `tool-registry-fallback` + `inline-unit` em **Desvios de Orquestração** e aplicar degradação sequencial/inline controlada com ciência das restrições, preservando validação final (Passo 8), critérios de aceite e protocolo do roadmap (Passo 9). |
+| `incompatível` (ou erro literal em despacho) | `indisponível` | **`mode=solution`** | Interromper imediatamente **sem executar inline** no chat da solução e retornar `blocked` com handoff estruturado para nova sessão isolada (preservando o isolamento obrigatório). |
+
+### Mapeamento Padronizado de Workers Dinâmicos (`define_subagent`)
+
+| Papel / Etapa | Nome do worker dinâmico | `EnableWriteTools` | Contrato e restrições obrigatórias |
+| --- | --- | --- | --- |
+| Etapa 2 Batch (`spec-builder`) | `spec-builder-worker` | `true` | Steps 1–6 de `spec-builder`, Auto-Accept Policy, proibição de editar `docs/prd_map_progress.json`, retorno compacto e teto `min(max-workers, available_host_slots)`. |
+| Revisão Pré-Voo (PRD / Spec Gap Analysis) | `prd-reviewer-worker` | `false` | Auditoria somente leitura de PRD/specs contra o código, retorno estruturado compacto com evidências `arquivo:linha`. |
+| Implementação / Integração por Stack (`implementation` / `integration`) | `<stack>-specialist-worker` | `true` | Contrato completo `work-unit`, convenções da stack detectada e escrita estritamente limitada a `write_files`. |
+| Autoria de Testes (`test-authoring`) | `test-specialist-worker` | `true` | Contrato completo `work-unit`, convenções de teste da stack e escrita estritamente limitada a `write_files`. |
+| Execução de Testes (`test-execution`) | `test-specialist-worker` | `false` | Contrato completo `work-unit`, `write_files: []`, gravação de logs/bundles via redirecionamento ou flags de comando no diretório de artefatos (`<git-common-dir>/sdd-runs/<run-id>/artifacts/`), parse obrigatório de bundles estruturados e retorno compacto com `tested_commit` SHA. |
+| Diagnóstico / Pré-Checagem Passo 4.2 (`diagnostic`) | `diagnostic-worker` | `false` | Contrato completo `work-unit`, `write_files: []`, sondagem/diagnóstico somente leitura e retorno compacto. |
+
+### Invariantes, Proibição de Degradação Inline e Registro Obrigatório
+
+1. **Invariantes preservadas:** todo worker criado por `define_subagent` DEVE preservar `model: inherit` (ou override válido conforme `model-selection.md`), janela limpa não bifurcada (`cleanContextParam`), reciclagem de slot por unidade (aposentar ao concluir; nunca reutilizar entre features ou entre papéis), teto efetivo `min(max-workers, workerSlotCap)` (ou `min(max-workers, available_host_slots)` no `spec-builder`) e o contrato integral da skill (`work-unit` ou `spec-builder`), mantendo a proibição de stage/commit e de edição de `docs/prd_map_progress.json` por workers.
+2. **Proibição negativa explícita:** quando `define_subagent` estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`), é **terminantemente proibido** cair ou degradar para execução inline no orquestrador, silenciar o erro de registro de ferramentas ou abrir mão do paralelismo.
+3. **Registro imediato em Desvios de Orquestração:** todo acionamento do protocolo DEVE registrar imediatamente o desvio `tool-registry-fallback` em **Desvios de Orquestração** — tanto no registro vivo (`<git-common-dir>/sdd-runs/<run-id>/ledger.json`) quanto no relatório final — informando obrigatoriamente `reason` (o erro literal recebido, ex.: `unknown component: tool "Read" not found in registry`) e `requeue_opportunity` (ex.: atualizar o bundle Antigravity via `scripts/antigravity_packaging.py --export-bundle`). Quando `dynamicSubagentFallback = indisponível` em single-project, registre ambos `tool-registry-fallback` e `inline-unit`.
 
 ## Contrato de Orquestrador Enxuto e Reciclagem de Slots
 
@@ -146,7 +180,7 @@ Duas unidades só podem estar ativas juntas quando **todas** as condições fore
 4. Seus comandos não varrem entradas que outro worker modifica. Build/teste do projeto
    inteiro fica na barreira da fase; checks locais só com escopo e recursos isolados.
 
-Escolha um conjunto de unidades elegíveis até o limite efetivo (`min(max-workers, workerSlotCap)`) e dispare as chamadas concorrentes pela primitiva do host, **sempre com `cleanContextParam` explícito** (contexto limpo sem histórico pai). Aguarde os retornos, aposente cada worker concluído para reciclar o slot, registre a unidade no `ledger.json`, inspecione os arquivos/contratos e então libere dependentes ou o próximo lote em novos workers limpos. Não cruze fronteiras de fases.
+Escolha um conjunto de unidades elegíveis até o limite efetivo (`min(max-workers, workerSlotCap)`) e dispare as chamadas concorrentes pela primitiva do host, **sempre com `cleanContextParam` explícito** (contexto limpo sem histórico pai). Se a invocação de um agente pré-declarado falhar com `unknown component: tool "<Nome>" not found in registry` e `define_subagent` estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`), acione imediatamente o **Protocolo Oficial de Fallback via `define_subagent`** acima com o worker e `EnableWriteTools` do papel correspondente e registre `tool-registry-fallback` em `ledger.json`, sem degradar para inline nem perder paralelismo. Aguarde os retornos, aposente cada worker concluído para reciclar o slot, registre a unidade no `ledger.json`, inspecione os arquivos/contratos e então libere dependentes ou o próximo lote em novos workers limpos. Não cruze fronteiras de fases.
 Se os slots estiverem ocupados, enfileire e aguarde os workers ativos liberarem capacidade; não
 reinicie chamadas rejeitadas em loop, não implemente a unidade inline no chat principal nem aumente o limite configurado para contornar o host.
 Se a independência for incerta, una os passos em uma unidade ou serialize. Um grafo

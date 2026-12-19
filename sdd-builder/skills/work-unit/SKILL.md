@@ -50,6 +50,9 @@ Toda unidade deve receber um **Pacote Autocontido de Unidade (Self-Contained Uni
   solicitado (override/preferência ou `inherit` padrão), ID resolvido para despacho,
   fallbacks já autorizados e orçamento de tentativas restante. Programação/integração recebem
   `implementation-model`; autoria/execução de testes e diagnóstico recebem `test-model`.
+- **Campos adicionais para projetos Apple/Xcode (`*.xcodeproj` / `*.xcworkspace`):**
+  - `derived_data_path` (**obrigatório** em projetos Xcode): caminho explícito e compartilhado passado em `-derivedDataPath` tanto para `xcodebuild build` / `xcodebuild build-for-testing` quanto para `xcodebuild test-without-building` (padrão canônico quando o projeto não impõe outro: `<git-common-dir>/sdd-runs/<run-id>/artifacts/DerivedData`, ou `<git-common-dir>/sdd-runs/<run-id>/artifacts/DerivedData-<feature-id>` em Wave Mode).
+  - `ui_test_env_status` (**opcional**: `ready` | `soft-fail:local-auth-shield`): resultado da pré-checagem de sessão gráfica macOS no Passo 4.2, evitando disparo cego de `XCUITest` sob tela bloqueada ou prompt de autenticação ativo.
 
 Se faltar escopo, `base_commit`, contrato ou dependência necessária, devolva `blocked` com a informação
 que falta. Não invente uma interface nem amplie o escopo por conta própria.
@@ -122,6 +125,14 @@ histórico das outras unidades; retries recebem apenas o contrato e o erro neces
   `blocked` antes de editar/executar para o orquestrador resolver. A resolução normal de
   `inherit`, dentro das restrições aplicáveis, não exige confirmação. Registre origem,
   solicitado, resolvido e efetivo; herança não autoriza substituir um override incompatível.
+
+### Contrato de validação Apple/Xcode
+
+Em projetos `*.xcodeproj` / `*.xcworkspace`, toda unidade de build, `test-execution` ou `diagnostic` deve cumprir integralmente as regras abaixo:
+
+- **Invariante de `-derivedDataPath`:** passe o mesmo `derived_data_path` explícito e idêntico na flag `-derivedDataPath` tanto em `xcodebuild build` / `xcodebuild build-for-testing` quanto em `xcodebuild test-without-building`. É **proibido** reaproveitar silenciosamente um diretório `DerivedData` distinto (como `~/Library/Developer/Xcode/DerivedData` padrão) ou executar `xcodebuild test-without-building` sem confirmar que o build mais recente para o mesmo `base_commit`/`tested_commit` escreveu exatamente naquele `<derived_data_path>`.
+- **Tratamento de divergência:** ao detectar `-derivedDataPath` ausente, divergente ou sem artefato `.xctestrun` compatível com o estado atual do commit/working tree, aborte `test-without-building` imediatamente e execute `xcodebuild build-for-testing` + `xcodebuild test-without-building` (ou `xcodebuild test` completo) usando o `-derivedDataPath` canônico antes de emitir evidências.
+- **Classificação ambiental macOS (`LocalAuthentication` / `shield`):** reconheça como bloqueio ambiental de sessão gráfica macOS os sinais `com.apple.LocalAuthentication Code=-4` (`"System authentication is running."`) e `elementWindow < shield` em `XCUITest` (bem como `ui_test_env_status = soft-fail:local-auth-shield` vindo do Passo 4.2). Classifique **apenas `XCUITest`** como `Soft-fail` ambiental explícito, mantendo a execução integral das suítes unitárias e de integração (`Swift Testing` / `XCTest` não-UI). Emita no retorno o comando `xcodebuild` completo e reproduzível — incluindo `-derivedDataPath` e `-resultBundlePath` — para execução posterior em sessão gráfica desbloqueada. **Nunca** marque casos E2E não executados como `passed` nem critérios de aceite dependentes de E2E como `✓`.
 
 ## Retorno obrigatório
 

@@ -80,8 +80,8 @@ The file lives at `docs/prd_map_progress.json`, next to the PRD.
 | Status | Meaning | Who sets it |
 |---|---|---|
 | `todo` | Declared in the PRD, not implemented. | `prd-builder` at creation |
-| `in-progress` | Implementation started and not finished, or finished with unresolved failures. | `feature-builder` |
-| `done` | Implemented and verified: the feature's final verification passed. | `feature-builder` |
+| `in-progress` | Implementation started and not finished, or finished with unresolved failures. | `feature-builder`, `orchestrator-builder` (exclusivamente em modo single-project) |
+| `done` | Implemented and verified: the feature's final verification passed. | `feature-builder`, `orchestrator-builder` (exclusivamente em modo single-project) |
 
 Extra rules:
 
@@ -91,6 +91,12 @@ Extra rules:
 - `spec-builder` never changes `status`. It only fills `specPath`.
 - A `feature-builder` run that ends in `completed with regressions`, `incomplete` or
   `aborted` leaves the feature `in-progress` and writes the reason to `note`.
+- `orchestrator-builder` (exclusivamente em modo single-project) segue as mesmas regras de
+  `spec-builder` e `feature-builder`: ao concluir a etapa de spec, preenche apenas
+  `specPath` (e `updatedAt`) sem alterar `status` (preservando `todo`); ao iniciar `dev`,
+  marca `in-progress`; marca `done` somente após a verificação final (Passo 8) aprovada; e,
+  em desfecho `completed with regressions`, `incomplete` ou `aborted`, mantém `in-progress`
+  registrando o motivo em `note`.
 
 ---
 
@@ -142,12 +148,19 @@ Concurrency is handled by restricting who writes, not by hoping writes interleav
 | `prd-builder` | Create the file; write `project`, `version`, `lang`, `prdPath`, the full `features` array, `notes`. |
 | `spec-builder` | Update `specPath` of the features it generated. In Batch Mode, only the **orchestrator** writes, once, after all sub-agents return. Sub-agents never write. |
 | `feature-builder` | Update `status`, `note` and `updatedAt` of the single feature it is implementing, and append to `decisions`. |
+| `orchestrator-builder` | Opera **exclusivamente no modo single-project** (nunca em `mode=solution` nem em concorrência com `spec-builder` ou `feature-builder`), atuando como escritor único do pipeline contínuo `Spec + Dev` para atualizar `specPath` (ao concluir a spec, preservando `status: todo`), `status`, `note`, `updatedAt` (por feature e na raiz) e anexar a `decisions` (marcando `in-progress` ao iniciar `dev` e `done` somente após o Passo 8 aprovado), sempre sob o lock POSIX (`mkdir docs/prd_map_progress.lock`) e sem permitir que `spec-worker` ou workers `work-unit` escrevam neste arquivo. |
 
 **Forbidden writers**
 
-- Workers de implementação, integração e testes (`sdd-dotnet-specialist` e demais
-  especialistas, inclusive `sdd-test-specialist`) nunca abrem este arquivo para escrita,
-  nem no modo sequencial. Reportam ao `feature-builder`, que realiza a atualização.
+- `spec-worker` e qualquer worker de implementação, integração, autoria, execução de
+  testes ou diagnóstico (`sdd-dotnet-specialist` e demais especialistas, inclusive
+  `sdd-test-specialist` e workers `work-unit`, mesmo no modo sequencial ou em execuções
+  do `orchestrator-builder`) nunca abrem `docs/prd_map_progress.json` para escrita.
+  Reportam ao escritor único da execução (`spec-builder`, `feature-builder` ou
+  `orchestrator-builder` em modo single-project), que realiza a atualização.
+- `orchestrator-builder` em `mode=solution`: nunca escreve em `docs/prd_map_progress.json`
+  no modo solução, onde prevalece exclusivamente o coordenador global
+  (`sdd-solution-builder` ou `sdd-builder` assumindo esse contrato).
 - Any sub-agent dispatched in parallel. Parallel fan-out must always converge on a single
   writer before touching the roadmap.
 

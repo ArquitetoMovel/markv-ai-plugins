@@ -15,7 +15,7 @@ test('instalação JSONC, repetição, atualização e remoção preservam confi
   assert.match(config, /configuração pessoal/);
   assert.match(config, /"outro"/);
   assert.deepEqual(await install(root), []);
-  await install(root, { packageSource: 'opencode-sdd-builder@1.6.0' });
+  await install(root, { packageSource: 'opencode-sdd-builder@1.7.0' });
   await install(root, { remove: true });
   assert.equal((await readdir(join(root, '.opencode/agents'))).length, 0);
   const result = await readFile(join(root, 'opencode.jsonc'), 'utf8');
@@ -48,10 +48,18 @@ test('configuração inválida ou dupla bloqueia antes de escrever', async t => 
   await writeFile(join(root, 'opencode.jsonc'), '{}');
   await assert.rejects(install(root), /Consolide/);
 });
-test('pacote contém seis skills, adaptador e referências canônicas', async () => {
-  assert.equal((await resources()).length, 7);
+test('pacote contém sete skills, adaptador e referências canônicas', async () => {
+  const allResources = await resources();
+  assert.equal(allResources.length, 8);
+  const orchestratorSkill = allResources.find(r => r.id === 'sdd-orchestrator-builder');
+  assert.ok(orchestratorSkill, 'sdd-orchestrator-builder deve ser descoberto automaticamente');
+  assert.equal(orchestratorSkill.name, 'sdd-orchestrator-builder');
+  assert.ok(orchestratorSkill.content.length > 100);
+  assert.ok(allResources.some(r => r.id === 'sdd-opencode'), 'sdd-opencode deve estar empacotado');
   const contract = await readFile(join(assets, 'skills/solution-builder/references/contracts.md'), 'utf8');
   assert.ok(contract.length > 100);
+  const dagScheduler = await readFile(join(assets, 'skills/orchestrator-builder/references/dag-scheduler.md'), 'utf8');
+  assert.ok(dagScheduler.length > 100);
 });
 test('agentes gerados mantêm corpos canônicos e só workers negam despacho', async () => {
   const { parse } = await import('yaml');

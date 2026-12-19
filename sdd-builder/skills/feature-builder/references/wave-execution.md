@@ -107,7 +107,7 @@ atualize imediatamente `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` conten
 - **Timestamp (UTC):** <ISO-8601>
 - **Branch de integração:** <branch> | **HEAD SHA:** <sha>
 - **Folga de contexto:** <XX% livre ou heurística: N unidades>
-- **Harness / Capacidades:** <harness, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover>
+- **Harness / Capacidades:** <harness, workerSlotCap, cleanContextParam, contextTelemetry, sessionRollover, subagentToolRegistry, dynamicSubagentFallback>
 - **Política de modelos:** programação=<origem/solicitado/resolvido>, testes=<origem/solicitado/resolvido>
 
 ## Features e Worktrees
@@ -130,6 +130,13 @@ atualize imediatamente `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` conten
 ## Trabalho Pendente (Ordem Exata de Retomada)
 1. <próximo passo concreto>
 ```
+
+> **Nota (extensão aditiva para `orchestrator-builder`):** quando a execução é conduzida
+> pelo `orchestrator-builder` em modo pipeline contínuo (`pipeline_mode: "continuous-spec-dev"`),
+> a tabela `## Features e Worktrees` inclui opcionalmente as colunas `Estado DAG`
+> (`queued | spec_running | spec_ready | dev_running | integrating | verifying | done | blocked`)
+> e `Spec Commit` (SHA do commit da spec na branch de integração). Consulte o template completo
+> e as regras de retomada em [dag-scheduler.md](../../orchestrator-builder/references/dag-scheduler.md).
 
 ### 2.3 Gatilho de Rollover (≤20% de contexto livre)
 
@@ -167,7 +174,9 @@ conclusão, falha ou desvio:
     "workerSlotCap": 3,
     "cleanContextParam": "fork_turns=none",
     "contextTelemetry": "exposto",
-    "sessionRollover": "handoff manual"
+    "sessionRollover": "handoff manual",
+    "subagentToolRegistry": "nativo-compatível",
+    "dynamicSubagentFallback": "disponível (define_subagent)"
   },
   "units": [
     {
@@ -194,10 +203,134 @@ conclusão, falha ou desvio:
   "orchestration_deviations": [
     {
       "timestamp": "2026-11-22T21:40:00Z",
-      "type": "worker-reuse | inline-unit | missing-clean-fork | fragmented-validation",
+      "type": "worker-reuse | inline-unit | missing-clean-fork | fragmented-validation | tool-registry-fallback",
       "unit_id": "F07-P2-U2",
       "reason": "motivo concreto e objetivo",
       "requeue_opportunity": "próximo slot livre após conclusão da unidade F04-P2-U1"
+    }
+  ]
+}
+```
+
+Valores válidos em `capabilities`: `subagentToolRegistry` aceita `nativo-compatível`,
+`incompatível-claude-tools` ou `não-aplicável`; `dynamicSubagentFallback` aceita
+`disponível (define_subagent)`, `disponível (<primitiva>)` ou `indisponível`.
+
+### 3.1.1 Extensão Aditiva para Pipeline Contínuo (orchestrator-builder)
+
+Quando o ledger é mantido pelo `orchestrator-builder`, três campos aditivos opcionais e
+100% retrocompatíveis podem ser incluídos no `ledger.json` (consulte os detalhes completos em
+[dag-scheduler.md](../../orchestrator-builder/references/dag-scheduler.md)):
+
+- **`pipeline_mode`** (raiz): `"continuous-spec-dev"` | `"wave-dev-only"`. Quando ausente em
+  ledgers do `feature-builder`, equivale a `"wave-dev-only"`.
+- **`feature_states`** (raiz): mapa `feature_id -> { state, depends_on, spec_commit, worktree, blocked_reason }`,
+  em que `state` assume um dos 8 estados válidos do DAG (`queued`, `spec_running`, `spec_ready`,
+  `dev_running`, `integrating`, `verifying`, `done`, `blocked`).
+- **`units[].stage`** (por unidade): `"spec"` | `"dev"`. Distingue unidades de geração/validação
+  de spec (`spec-worker`) de unidades `work-unit` de desenvolvimento no mesmo pool de slots
+  (quando ausente, equivale a `"dev"`).
+
+Exemplo de `ledger.json` estendido em modo `"continuous-spec-dev"`:
+
+```json
+{
+  "run_id": "20261218T013000Z-pipeline",
+  "pipeline_mode": "continuous-spec-dev",
+  "project_root": "/abs/path/to/repo",
+  "integration_branch": "main",
+  "started_at": "2026-12-18T01:30:00Z",
+  "updated_at": "2026-12-18T01:52:00Z",
+  "capabilities": {
+    "harness": "Antigravity CLI",
+    "workerSlotCap": 3,
+    "cleanContextParam": "fork_turns=none",
+    "contextTelemetry": "exposto",
+    "sessionRollover": "handoff manual",
+    "subagentToolRegistry": "incompatível-claude-tools",
+    "dynamicSubagentFallback": "disponível (define_subagent)"
+  },
+  "feature_states": {
+    "F01": {
+      "state": "done",
+      "depends_on": [],
+      "spec_commit": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+      "worktree": null,
+      "blocked_reason": null
+    },
+    "F02": {
+      "state": "dev_running",
+      "depends_on": ["F01"],
+      "spec_commit": "2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c",
+      "worktree": "/tmp/repo-sdd-20261218T013000Z-pipeline/F02",
+      "blocked_reason": null
+    },
+    "F03": {
+      "state": "spec_running",
+      "depends_on": ["F01"],
+      "spec_commit": null,
+      "worktree": null,
+      "blocked_reason": null
+    },
+    "F04": {
+      "state": "blocked",
+      "depends_on": [],
+      "spec_commit": null,
+      "worktree": null,
+      "blocked_reason": "Provider externo pendente: billing-api:F03"
+    }
+  },
+  "units": [
+    {
+      "unit_id": "F02-SPEC-U1",
+      "feature": "F02",
+      "stage": "spec",
+      "phase": "spec",
+      "role": "spec-worker",
+      "worker_id": "w-spec-01",
+      "worktree": "/abs/path/to/repo",
+      "base_commit": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+      "tested_commit": null,
+      "attempt": 1,
+      "model_origin": "default",
+      "model_requested": "inherit",
+      "model_resolved": "inherit",
+      "model_effective": "não informado pelo host",
+      "context_free_pct": 82,
+      "artifact_path": null,
+      "status": "completed",
+      "started_at": "2026-12-18T01:35:00Z",
+      "finished_at": "2026-12-18T01:41:00Z"
+    },
+    {
+      "unit_id": "F02-P1-U1",
+      "feature": "F02",
+      "stage": "dev",
+      "phase": "1",
+      "role": "implementation",
+      "worker_id": "w-dev-02",
+      "worktree": "/tmp/repo-sdd-20261218T013000Z-pipeline/F02",
+      "base_commit": "2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c",
+      "tested_commit": null,
+      "attempt": 1,
+      "model_origin": "default",
+      "model_requested": "inherit",
+      "model_resolved": "inherit",
+      "model_effective": "não informado pelo host",
+      "context_free_pct": 74,
+      "artifact_path": null,
+      "status": "running",
+      "started_at": "2026-12-18T01:43:00Z",
+      "finished_at": null
+    }
+  ],
+  "orchestration_deviations": [
+    {
+      "timestamp": "2026-12-18T01:35:05Z",
+      "type": "tool-registry-fallback",
+      "unit_id": "F02-SPEC-U1",
+      "reason": "unknown component: tool \"Read\" not found in registry",
+      "requeue_opportunity": "atualizar bundle Antigravity via scripts/antigravity_packaging.py --export-bundle"
     }
   ]
 }
@@ -215,6 +348,11 @@ No momento exato em que ocorrer qualquer um dos eventos abaixo, registre imediat
    disponível no host e o worker herdou histórico da conversa pai.
 4. **`fragmented-validation`:** uma checagem de validação foi fragmentada em múltiplas
    rodadas ou adiada para a barreira seguinte.
+5. **`tool-registry-fallback`:** um agente pré-declarado do plugin falhou na resolução de
+   ferramentas no registro do host (`unknown component: tool "<Nome>" not found in registry`)
+   e o orquestrador acionou `define_subagent` (ou degradou na ausência dessa primitiva).
+   Registre o erro literal em `reason` e a oportunidade de atualização de empacotamento/bundle
+   do plugin em `requeue_opportunity`.
 
 Cada entrada **DEVE** informar obrigatoriamente:
 - **`reason`** (motivo técnico real), e

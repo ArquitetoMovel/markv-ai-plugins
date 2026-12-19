@@ -75,9 +75,19 @@ Próximo passo sugerido: gerar as specs da onda 3 (F06, F07)
 | Roadmap com features em `todo` e sem spec | 2 | `sdd-spec-builder` |
 | Feature ou onda com `spec.md`, `plan.md` e `tests.md` prontos | 3 | `sdd-feature-builder` (modo single-feature ou Wave Mode com `worktrees=auto`) |
 | Feature em `in-progress` com nota de falha ou checkpoint ativo | 3 | `sdd-feature-builder`, informando que é uma retomada (apontando `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` quando existir) |
+| Pedido explícito de pipeline contínuo `Spec + Dev` em projeto único (ex.: "especificar e implementar em paralelo", "pipeline contínuo Spec + Dev", "executar ondas pendentes continuamente") | 2 + 3 contínuo (sob demanda) | Skill `orchestrator-builder` (`sdd-builder-plugin:orchestrator-builder`), exclusivo para projeto único |
 | Todas as features em `done` | fim | Reportar conclusão e sugerir revisar o PRD para novas features |
 
 Regra de onda: na etapa 2, prefira gerar as specs de uma onda inteira de cada vez, usando o modo batch do `spec-builder` com teto de concorrência `min(max-workers, slots disponíveis)` (padrão 3) e janelas limpas. Nunca misture features de ondas diferentes no mesmo lote, porque cada onda enriquece o código que a próxima observa. Na etapa 3, ao implementar múltiplas features ou uma onda em projeto único, aplique o Wave Mode de `feature-builder` (`references/wave-execution.md`): worktrees por feature por padrão (`worktrees=auto`), barreira de integração via unidade exclusiva `integration` e fechamento incremental por feature/onda.
+
+### Pipeline contínuo `Spec + Dev` em projeto único (`orchestrator-builder`) e separação de escopo
+
+Quando, já no modo **single-project** (estritamente após o roteamento de solução), o usuário solicitar explicitamente pipeline contínuo `Spec + Dev` (ex.: "especificar e implementar em paralelo", "pipeline contínuo Spec + Dev", "executar ondas pendentes continuamente"), acione sob demanda a skill `orchestrator-builder` (`sdd-builder-plugin:orchestrator-builder`) para encadear `spec-builder` (etapa 2) e `feature-builder` (etapa 3) em projeto único.
+
+Separação de escopo entre os dois orquestradores:
+
+- **`solution-builder` (`sdd-solution-builder`):** exclusivo para soluções multiprojeto, diretório neutro ou `mode=solution`, com precedência absoluta sobre o fluxo local.
+- **`orchestrator-builder` (`sdd-builder-plugin:orchestrator-builder`):** exclusivo para pipeline contínuo `Spec + Dev` em **projeto único**. Nunca é acionado em `mode=solution` nem em diretório neutro; em projeto participante de solução, redireciona por padrão para `sdd-solution-builder`, operando localmente apenas sob escopo local explícito (`scope=local-only`) com bloqueio de providers externos pendentes.
 
 ## Orquestrador enxuto, pré-voo delegado e folga de contexto
 
@@ -107,7 +117,21 @@ Aguarde o retorno de cada etapa e valide o artefato esperado antes de seguir:
 
 Se a etapa não produziu o artefato esperado, pare e reporte a falha. Não avance para a etapa seguinte.
 
-Use a ferramenta de delegação disponível no host, `Task` ou equivalente. Na etapa 3, sem delegação, aplique `feature-builder` inline com os mesmos parâmetros e registre o fallback. Nas demais etapas, sem ferramenta equivalente, instrua o usuário a invocar o agente correspondente manualmente.
+Use a ferramenta de delegação disponível no host, `Task` ou equivalente.
+
+### Fallback determinístico de registro de ferramentas (`define_subagent`)
+
+Ao invocar um agente pré-declarado e o host retornar erro de registro de ferramentas no padrão `unknown component: tool "<Nome>" not found in registry` (ou `unknown component: tool ... not found in registry`), acione imediatamente o protocolo determinístico de fallback via `define_subagent` quando disponível:
+
+- Configure `EnableWriteTools` estritamente por papel: `true` para `spec-builder-worker`, `<stack>-specialist-worker` (`implementation`/`integration`) e `test-authoring`; `false` para `prd-reviewer-worker`, `diagnostic-worker` e `test-execution` (com `write_files: []`).
+- Preserve `model: inherit` (ou override válido já resolvido), janela limpa não bifurcada (`cleanContextParam`), reciclagem de slots ao concluir cada unidade e limite de concorrência `min(max-workers, workerSlotCap)`.
+- Registre obrigatoriamente `tool-registry-fallback` em **Desvios de Orquestração** (e no ledger da execução quando aplicável).
+- **Proibição explícita:** NÃO degrade para execução inline quando `define_subagent` estiver disponível no host.
+
+Quando `define_subagent` estiver indisponível e os agentes pré-declarados não resolverem no host:
+
+- Em **single-project**: admite-se degradação sequencial/inline controlada com registro obrigatório em **Desvios de Orquestração** (na etapa 3, aplicando `feature-builder` inline com os mesmos parâmetros; nas demais etapas, sem ferramenta equivalente, instruindo o usuário a invocar o agente correspondente manualmente ou seguindo degradação sequencial explícita).
+- Em **`mode=solution`**: retorno obrigatório `blocked` com handoff estruturado para nova sessão isolada externa — nunca execute inline no chat da solução.
 
 ## Regras de conduta
 

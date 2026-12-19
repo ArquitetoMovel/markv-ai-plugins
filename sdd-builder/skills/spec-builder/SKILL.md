@@ -47,7 +47,7 @@ Generate implementation-ready technical specifications based on the project's PR
 
 - **Single-feature mode (default):** operates on one feature at a time, identified by its PRD feature ID (F01, F02...), with an interactive interview (Steps 1–6 below).
 - **Batch mode:** operates on multiple features from the same wave in bounded parallel batches (`min(max-workers, available_host_slots)`, default `3`), auto-accepting all interview recommendations. Activated automatically when the input contains multiple IDs, a wave reference, or a mix. See the **Batch Mode** section near the end of this file.
-- **Modo Delegado de Revisão Pré-Voo / Análise de Lacunas (Pre-flight Gap Analysis):** ativado quando o projeto já possui PRD e specs existentes/parciais que precisam ser auditadas contra a base de código antes de disparar ondas de implementação. Em vez de ler toda a documentação e o código-fonte inline no orquestrador principal, despache workers filhos somente leitura em contexto limpo por onda/feature (respeitando `min(max-workers, available_host_slots)`, padrão `3`, reciclando slots ao concluir) para retornar saídas estruturadas e compactas: (1) divergências entre código e spec com evidência exata `arquivo:linha`, (2) lacunas de contrato/AC/teste, (3) decisões técnicas propostas e (4) itens que exigem aprovação do usuário. O orquestrador consolida os retornos compactos e decide com o usuário antes de regenerar specs ou iniciar a etapa 3.
+- **Modo Delegado de Revisão Pré-Voo / Análise de Lacunas (Pre-flight Gap Analysis):** ativado quando o projeto já possui PRD e specs existentes/parciais que precisam ser auditadas contra a base de código antes de disparar ondas de implementação. Em vez de ler toda a documentação e o código-fonte inline no orquestrador principal, despache workers filhos somente leitura em contexto limpo por onda/feature (respeitando `min(max-workers, available_host_slots)`, padrão `3`, reciclando slots ao concluir) para retornar saídas estruturadas e compactas: (1) divergências entre código e spec com evidência exata `arquivo:linha`, (2) lacunas de contrato/AC/teste, (3) decisões técnicas propostas e (4) itens que exigem aprovação do usuário. Se a invocação do agente pré-declarado falhar por erro de registro de ferramentas (`unknown component: tool "<Nome>" not found in registry`), acione imediatamente `define_subagent` com `prd-reviewer-worker` (`EnableWriteTools: false`) conforme o protocolo oficial de fallback em B.5, sem degradar para leitura inline. O orquestrador consolida os retornos compactos e decide com o usuário antes de regenerar specs ou iniciar a etapa 3.
 
 This is **Step 2 of the SDD journey**: it reads the PRD produced by `prd-builder`, consumes the roadmap to know which features are still `todo`, and produces the inputs that `feature-builder` implements.
 
@@ -443,9 +443,23 @@ Proceed only on explicit "yes". On "no" or any negative/ambiguous response, abor
 
 Each sub-agent performs its own Pattern Discovery (Step 1.3) independently — no sharing between sub-agents.
 
+**Protocolo oficial de fallback via `define_subagent` (incompatibilidade de registro de ferramentas):**
+
+- **Gatilho literal:** erro de construção de executor ou resolução de ferramentas ao invocar um agente pré-declarado do plugin, como `unknown component: tool "<Nome>" not found in registry` (por exemplo, ferramentas Claude Code `Read`, `Glob`, `Grep`, `Write`, `Edit`, `Bash`, `Task` em harnesses como Antigravity CLI).
+- **Quando `define_subagent` estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`):**
+  - Acione imediatamente `define_subagent` para criar workers dinâmicos equivalentes ao papel:
+    - Etapa 2 Batch (`spec-builder`): `spec-builder-worker` (`EnableWriteTools: true`) carregando integralmente os Steps 1–6 de `spec-builder`, a Auto-Accept Policy, a proibição explícita de editar `docs/prd_map_progress.json` e a instrução de retorno compacto.
+    - Revisão Pré-Voo (PRD / Spec Gap Analysis): `prd-reviewer-worker` (`EnableWriteTools: false`), operando estritamente em modo somente leitura com retorno compacto.
+  - Preserve obrigatoriamente `model: inherit` (ou override válido), janela limpa não bifurcada (`cleanContextParam`), reciclagem de slot por feature/unidade, teto `min(max-workers, available_host_slots)` (padrão `3`) e o contrato completo de `spec-builder`.
+  - **Proibição explícita:** **NÃO** caia nem degrade para execução inline no orquestrador, **NÃO** silencie o erro e **NÃO** abra mão do paralelismo quando `define_subagent` estiver disponível.
+  - **Registro obrigatório:** registre imediatamente o desvio `tool-registry-fallback` em **Desvios de Orquestração** (`ledger.json`, quando houver execução rastreada, e relatório final do batch), informando `reason` (o erro literal retornado pelo host) e `requeue_opportunity` (ex.: atualizar o bundle Antigravity via `scripts/antigravity_packaging.py --export-bundle`).
+- **Quando `define_subagent` estiver indisponível (`dynamicSubagentFallback = indisponível`):**
+  - Em **single-project**: registre o bloqueio em **Desvios de Orquestração** (`tool-registry-fallback` + `inline-unit`) e aplique degradação sequencial/inline controlada com ciência das restrições, preservando a validação completa dos três documentos (`spec.md`, `plan.md`, `tests.md`), a rastreabilidade de critérios de aceite e o protocolo de atualização única do roadmap (`docs/prd_map_progress.json`).
+  - Em **`mode=solution`**: interrompa imediatamente sem executar inline no chat da solução e retorne `blocked` com handoff estruturado para nova sessão isolada, preservando o isolamento obrigatório do Contrato de execução por solução.
+
 **B.6: Update the roadmap and report**
 
-Wait for all sub-agents. Then, as the single writer, update `specPath` for every feature that succeeded, following the `progress-tracker` write protocol — one lock, one read-modify-write for the whole batch. Report consolidated result:
+Wait for all sub-agents. Then, as the single writer, update `specPath` for every feature that succeeded, following the `progress-tracker` write protocol — one lock, one read-modify-write for the whole batch. Report consolidated result (incluindo a seção **Desvios de Orquestração** sempre que `tool-registry-fallback` ou outro desvio tiver ocorrido):
 
 ```
 Batch complete: 3/4 features generated successfully
@@ -454,6 +468,7 @@ Batch complete: 3/4 features generated successfully
 ✓ F12 → docs/F12-administration-panel/
 ✗ F05 → failed: <reason>
 Roadmap updated: specPath set for F04, F07, F12
+Desvios de Orquestração: <nenhum, ou lista com timestamp | tool-registry-fallback | reason | requeue_opportunity>
 ```
 
 Sub-agent failures are isolated — other sub-agents continue. Failed features can be re-run individually.
@@ -522,6 +537,7 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 - Run Foundation features sequentially when the codebase is greenfield or Partial Foundation
 - Apply the Auto-Accept Policy inside each sub-agent instead of running the interactive interview
 - Write the roadmap only from the orchestrator, once, after the whole batch returns
+- Diante de erro de registro de ferramentas ao invocar agente pré-declarado (`unknown component: tool "<Nome>" not found in registry`) com `define_subagent` disponível (`dynamicSubagentFallback = disponível (define_subagent)`), acionar imediatamente `define_subagent` (`spec-builder-worker` com `EnableWriteTools: true` no batch; `prd-reviewer-worker` com `EnableWriteTools: false` na Revisão Pré-Voo), preservando `model: inherit` (ou override válido), janela limpa, reciclagem de slot, teto `min(max-workers, available_host_slots)` e registrando `tool-registry-fallback` em **Desvios de Orquestração** (`reason` + `requeue_opportunity`)
 
 **Never (Batch Mode):**
 - Mix features from different waves in the same batch
@@ -530,6 +546,8 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 - Cancel running sub-agents because another sub-agent failed
 - Share a single Pattern Discovery across sub-agents — each runs its own
 - Let sub-agents write to `docs/prd_map_progress.json`
+- Cair ou degradar para execução inline, silenciar erro de registro de ferramentas ou abrir mão do paralelismo quando `define_subagent` estiver disponível
+- Executar inline no chat da solução em `mode=solution` quando `define_subagent` estiver indisponível — interrompa imediatamente e devolva `blocked` com handoff estruturado para nova sessão isolada
 
 ---
 
@@ -586,3 +604,5 @@ All other rules of this skill (PRD-driven content, codebase pattern adherence, S
 **PRD without "Execution Waves" subsection in batch mode:** Wave references (`wave N`) require this subsection to expand into features. Reject with: "Wave references require a 'Execution Waves' subsection in Section 8 of the PRD. This PRD does not have one. Use feature IDs directly or update the PRD." Do not attempt to synthesize waves.
 
 **User declines the consolidated plan (responds "no" at B.4):** Abort cleanly. No sub-agents dispatched, no files created, no partial state left behind. User re-invokes the skill with adjusted input.
+
+**Erro de registro de ferramentas ao invocar agente pré-declarado (`unknown component: tool "<Nome>" not found in registry`):** se `define_subagent` estiver disponível (`dynamicSubagentFallback = disponível (define_subagent)`), acione imediatamente `define_subagent` para criar `spec-builder-worker` (`EnableWriteTools: true`) no batch ou `prd-reviewer-worker` (`EnableWriteTools: false`) na Revisão Pré-Voo, preservando `model: inherit` (ou override válido), janela limpa, reciclagem de slot, teto `min(max-workers, available_host_slots)` e o contrato completo de `spec-builder`, registrando `tool-registry-fallback` em **Desvios de Orquestração** (`reason` literal e `requeue_opportunity`, ex.: `scripts/antigravity_packaging.py --export-bundle`) — sem degradar para execução inline nem perder paralelismo. Se `define_subagent` estiver indisponível (`dynamicSubagentFallback = indisponível`), em **single-project** registre `tool-registry-fallback` + `inline-unit` e aplique degradação sequencial/inline controlada preservando validação dos documentos, critérios de aceite e protocolo do roadmap; em **`mode=solution`**, interrompa imediatamente sem executar inline no chat da solução e retorne `blocked` com handoff estruturado para nova sessão isolada.

@@ -36,7 +36,7 @@ local relevante. O modelo da conversa e a presença de `.claude/`, `.cursor/` ou
 no repositório não comprovam qual harness está ativo.
 
 Registre harness, fonte da identificação, delegação, concorrência, profundidade, seleção
-nativa por chamada/perfil/sessão e as quatro capacidades operacionais obrigatórias abaixo:
+nativa por chamada/perfil/sessão e as seis capacidades operacionais obrigatórias abaixo:
 
 | Capacidade | O que detectar e registrar |
 | --- | --- |
@@ -44,6 +44,8 @@ nativa por chamada/perfil/sessão e as quatro capacidades operacionais obrigató
 | `workerSlotCap` | Distinção entre slots totais do host e slots disponíveis para workers (ex.: `4 totais = 1 orquestrador + 3 workers`). `max-workers` efetivo é sempre `min(max-workers, workerSlotCap)`. |
 | `contextTelemetry` | Se o host expõe `%` de contexto livre (`exposto`) ou se os gatilhos de checkpoint (≤30%) e rollover (≤20%) usarão heurística de fallback por turnos/unidades (`heurística`). |
 | `sessionRollover` | Se o host suporta continuação limpa em uma nova sessão de orquestrador a partir de `<git-common-dir>/sdd-runs/<run-id>/checkpoint.md` (`nativo` ou `handoff manual`). |
+| `subagentToolRegistry` | Resultado da detecção de compatibilidade dos agentes pré-declarados do plugin com o registro de ferramentas do host. Valores permitidos: `nativo-compatível`, `incompatível-claude-tools`, `não-aplicável`. A ocorrência do erro `unknown component: tool "<Nome>" not found in registry` ao invocar um agente pré-declarado classifica imediatamente o registro como `incompatível-claude-tools`. |
+| `dynamicSubagentFallback` | Disponibilidade de definição dinâmica de subagentes no host para contornar incompatibilidade de registro de ferramentas sem degradar para execução inline. Valores permitidos: `disponível (define_subagent)`, `disponível (<primitiva>)`, `indisponível`. |
 
 Use o schema real da ferramenta e confira se um override exige contexto novo ou parâmetro
 específico. Não invente chamadas universais.
@@ -74,7 +76,7 @@ Prepare um plano concreto e curto a partir de `plan.md`, sem o reescrever. Mostr
 
 - Feature(s), fases, unidades, especialistas e dependências.
 - Paralelismo elegível, integrações exclusivas, validações de cada fase e uso de worktrees (quando em modo onda/multi-feature).
-- Harness, modo efetivo, `workerSlotCap` (slots totais vs. slots de worker), `cleanContextParam`, `contextTelemetry`, `sessionRollover` e limitações relevantes.
+- Harness, modo efetivo, `workerSlotCap` (slots totais vs. slots de worker), `cleanContextParam`, `contextTelemetry`, `sessionRollover`, `subagentToolRegistry`, `dynamicSubagentFallback` e limitações relevantes (obrigatórios no Plano Inicial e no Relatório Final).
 - Modelo e origem por papel. `implementation-model` cobre `implementation` e `integration`;
   `test-model` cobre `test-authoring`, `test-execution` e `diagnostic`, inclusive retries e verificação
   final. Nenhum deles troca o modelo do orquestrador.
@@ -85,6 +87,7 @@ Exemplo sem preferência de modelos:
 Plano de implementação: F03
 Execução: parallel | Slots: 4 totais (1 orquestrador + 3 workers) | Máximo de workers: 3
 Isolamento: cleanContextParam=<parâmetro detectado> | Telemetria: <exposto/heurística> | Rollover: <nativo/handoff manual>
+Registro de ferramentas: subagentToolRegistry=<nativo-compatível|incompatível-claude-tools|não-aplicável> | Fallback dinâmico: dynamicSubagentFallback=<disponível (define_subagent)|indisponível>
 Fase 1: contratos e registros (unidade exclusiva de integration), em sequência.
 Fase 2: implementação e autoria de testes independentes (slots reciclados por unidade); execução após convergência.
 Fase 3: integração, suíte completa e critérios de aceite.

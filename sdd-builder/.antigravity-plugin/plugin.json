@@ -1,0 +1,13 @@
+{
+  "name": "sdd-builder-plugin",
+  "displayName": "SDD Builder",
+  "description": "Desenvolvimento orientado a spec para projetos e soluções multiprojeto: PRDs incrementais, contratos por revisão e implementação isolada com líder e artefatos replicados",
+  "version": "1.7.0",
+  "author": {
+    "name": "Alexandre Danelon (Arquiteto Móvel)",
+    "email": "alexandre.danelon@outlook.com"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/ArquitetoMovel/markv-ai-plugins",
+  "keywords": ["sdd", "spec-driven-development", "prd", "spec", "feature-builder", "roadmap", "multi-project", "solution"]
+}

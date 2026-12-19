@@ -59,7 +59,7 @@ jobs:
           const lock = read('package-lock.json');
           assert.equal(lock.version, pkg.version);
           assert.equal(lock.packages[''].version, pkg.version);
-          const manifests = ['../plugin.json', '../.claude-plugin/plugin.json', '../.cursor-plugin/plugin.json'].map(read);
+          const manifests = ['../plugin.json', '../.claude-plugin/plugin.json', '../.cursor-plugin/plugin.json', '../.antigravity-plugin/plugin.json'].map(read);
           for (const manifest of manifests) assert.equal(manifest.version, pkg.version);
           const markets = ['../../marketplace.json', '../../.claude-plugin/marketplace.json', '../../.cursor-plugin/marketplace.json', '../../.github/plugin/marketplace.json'].map(read);
           const entries = markets.map(m => m.plugins.find(p => p.name === 'sdd-builder-plugin'));
@@ -99,7 +99,7 @@ jobs:
               files = [m.name for m in archive.getmembers() if m.isfile()]
               assert all(p.startswith('package/dist/') or p in ('package/package.json', 'package/README.md', 'package/LICENSE') for p in files), files
               assert len([p for p in files if p.startswith('package/dist/assets/agents/') and p.endswith('.md')]) == 13
-              assert len([p for p in files if p.endswith('/SKILL.md')]) == 6
+              assert len([p for p in files if p.endswith('/SKILL.md')]) == 7
               manifest = json.load(archive.extractfile('package/package.json'))
               assert manifest['version'] == version
               assert 'package/dist/cli.js' in files
