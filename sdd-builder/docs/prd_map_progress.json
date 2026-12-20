@@ -1,0 +1,162 @@
+{
+  "project": "SDD Builder Plugin",
+  "version": "1.0",
+  "lang": "pt-BR",
+  "prdPath": "docs/PRD.md",
+  "updatedAt": "2026-12-19T17:16:42Z",
+  "features": [
+    {
+      "id": "F01",
+      "name": "Fundação do plugin multiplataforma e roadmap canônico",
+      "status": "done",
+      "wave": 1,
+      "priority": 1,
+      "specPath": "",
+      "updatedAt": "2026-12-16T20:38:35Z",
+      "note": "Detectado em .claude-plugin/plugin.json, .cursor-plugin/plugin.json, plugin.json, agents/sdd-*.md, copilot-agents/sdd-*.agent.md e skills/progress-tracker/SKILL.md (v1.6.0)."
+    },
+    {
+      "id": "F02",
+      "name": "Geração de PRD e roadmap de features",
+      "status": "done",
+      "wave": 2,
+      "priority": 1,
+      "specPath": "",
+      "updatedAt": "2026-12-16T20:38:35Z",
+      "note": "Detectado em skills/prd-builder/SKILL.md, agents/sdd-prd-builder.md e copilot-agents/sdd-prd-builder.agent.md."
+    },
+    {
+      "id": "F03",
+      "name": "Especificação técnica por feature e modo batch",
+      "status": "done",
+      "wave": 3,
+      "priority": 1,
+      "specPath": "",
+      "updatedAt": "2026-12-16T20:38:35Z",
+      "note": "Detectado em skills/spec-builder/SKILL.md, skills/spec-builder/references/feature-template.md, agents/sdd-spec-builder.md e espelho Copilot."
+    },
+    {
+      "id": "F04",
+      "name": "Implementação autônoma por unidades, especialistas e ondas",
+      "status": "done",
+      "wave": 4,
+      "priority": 1,
+      "specPath": "",
+      "updatedAt": "2026-12-16T20:38:35Z",
+      "note": "Detectado em skills/feature-builder/{SKILL.md,references/{model-selection,parallel-execution,wave-execution}.md}, skills/work-unit/SKILL.md, agents/sdd-feature-builder.md e 8 especialistas (7 stacks + test)."
+    },
+    {
+      "id": "F05",
+      "name": "Orquestração e diagnóstico da jornada SDD",
+      "status": "done",
+      "wave": 5,
+      "priority": 1,
+      "specPath": "",
+      "updatedAt": "2026-12-16T20:38:35Z",
+      "note": "Detectado em agents/sdd-builder.md e copilot-agents/sdd-builder.agent.md."
+    },
+    {
+      "id": "F06",
+      "name": "Coordenação de soluções multiprojeto",
+      "status": "done",
+      "wave": 5,
+      "priority": 1,
+      "specPath": "",
+      "updatedAt": "2026-12-16T20:38:35Z",
+      "note": "Detectado em skills/solution-builder/{SKILL.md,references/{contracts,publication}.md}, agents/sdd-solution-builder.md e docs/validation-solution.md."
+    },
+    {
+      "id": "F07",
+      "name": "Adaptador de distribuição para OpenCode",
+      "status": "done",
+      "wave": 6,
+      "priority": 2,
+      "specPath": "",
+      "updatedAt": "2026-12-16T20:38:35Z",
+      "note": "Detectado em opencode/{src/{cli,runtime}.ts,adapter.md,README.md,tests/{install,runtime}.test.mjs} (OpenCode 2.2.6, v1.6.0)."
+    },
+    {
+      "id": "F08",
+      "name": "Compatibilidade multi-harness Antigravity e endurecimento de validação Apple/Xcode",
+      "status": "done",
+      "wave": 5,
+      "priority": 1,
+      "specPath": "docs/F08-compatibilidade-multi-harness-antigravity-validacao-apple-xcode/",
+      "updatedAt": "2026-12-16T22:01:32Z",
+      "note": "Implementada em 4 fases (dbada80, cc5fdbb, 0e3a173, dcf7404) e verificada em dcf7404 (15/15 Python unittest, --check --json ok, 20/20 OpenCode, smoke CLI ok). Adaptação: compatibilidade Python 3.9+ em scripts/tests."
+    },
+    {
+      "id": "F09",
+      "name": "Orquestrador de pipeline contínuo Spec + Dev em projeto único",
+      "status": "done",
+      "wave": 6,
+      "priority": 2,
+      "specPath": "docs/F09-orquestrador-pipeline-continuo-spec-dev/",
+      "updatedAt": "2026-12-18T01:52:54Z",
+      "note": "Implementada em 3 fases (7a2781d, 4a86ccc, 214b7aa) e verificada em 214b7aa (26/26 Python unittest, --check --json ok com 13 agentes/0 tools proibidas, 20/20 OpenCode com 8 recursos, smoke --export-bundle ok). Desvio de orquestração: tool-registry-fallback via define_subagent (sdd-test-specialist sem shell no Antigravity CLI)."
+    },
+    {
+      "id": "F10",
+      "name": "Adaptação e override de subagentes e ferramentas por harness executor",
+      "status": "done",
+      "wave": 7,
+      "priority": 1,
+      "specPath": "docs/F10-adaptacao-override-subagentes-ferramentas-por-harness/",
+      "updatedAt": "2026-12-19T02:42:42Z",
+      "note": "Implementada em 4 fases (fc4b9f4, bb03d4c, 2264768, 2f543f4), integrada via merge --no-ff (f2143f1) e verificada em f2143f1 (39/39 Python unittest, --check --json ok com 13 agentes/0 tools proibidas, 20/20 OpenCode, smoke CLI --install/--check-installed ok)."
+    },
+    {
+      "id": "F11",
+      "name": "Planejamento interativo de modelos e esforço de raciocínio por harness (--model-plan)",
+      "status": "done",
+      "wave": 8,
+      "priority": 2,
+      "specPath": "docs/F11-planejamento-interativo-modelos-reasoning-por-harness/",
+      "updatedAt": "2026-12-19T04:19:04Z",
+      "note": "Implementada em três fases (23c6f11, 85b08ee, 0ece7cc) e integrada por merge --no-ff (2893d4b). Corrigida a verificação dos 8 recursos do OpenCode. Verificada em 2c41ac8 com 53/53 testes Python, --check --json (13 agentes, 7 skills), 20/20 testes OpenCode e integração externa 2.2.6."
+    },
+    {
+      "id": "F12",
+      "name": "Banner em pixel art dos orquestradores SDD",
+      "status": "done",
+      "wave": 7,
+      "priority": 3,
+      "specPath": "docs/F12-banner-em-pixel-art-dos-orquestradores-sdd/",
+      "updatedAt": "2026-12-19T17:16:42Z",
+      "note": "Implementada em 3 fases (b0253bc, 16c0d85, a61cc3e), integrada via merge --no-ff (854e380) e verificada em 854e380 (75/75 Python unittest, --check --json ok com 13 agentes, 20/20 OpenCode). TC24 manual da primeira resposta no chat permanece soft-fail pendente de homologação visual."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D01",
+      "title": "Preservação integral dos hosts existentes na adoção do Antigravity",
+      "decision": "Adotar empacotamento/adaptador compatível com Antigravity sem quebrar os schemas de Claude Code (agents/*.md), Cursor, Copilot CLI (copilot-agents/*.agent.md) nem OpenCode, combinando-o com fallback oficial via define_subagent nas skills spec-builder e feature-builder."
+    },
+    {
+      "id": "D02",
+      "title": "Compatibilidade Python 3.9+ nos scripts e testes determinísticos do plugin",
+      "decision": "Manter scripts/antigravity_packaging.py e sdd-builder/tests/ compatíveis com Python 3.9+ (from __future__ import annotations, stdlib pura sem tomllib ou match/case) para rodar nativamente no Python do macOS/Xcode sem dependências externas."
+    },
+    {
+      "id": "D03",
+      "title": "Pipeline contínuo Spec + Dev entregue como skill compartilhada single-project",
+      "decision": "Implementar orchestrator-builder como 7ª skill compartilhada (sem criar 14º agente na v1), operando exclusivamente em projeto único com precedência absoluta de solution-builder e composição pura sobre spec-builder, feature-builder, work-unit e progress-tracker."
+    },
+    {
+      "id": "D04",
+      "title": "Adaptação em runtime para 6 harnesses com workers dinâmicos sem colisão e auditoria pré/pós",
+      "decision": "Cobrir Antigravity Agy CLI, Codex, Claude Code, OpenCode 2.2.6, Pi e Agent do Grok Build (antigo Cursor) sobre os 5 empacotamentos físicos existentes e 13 agentes sincronizados, separando leitura pura (prd-reviewer-worker, diagnostic-readonly-worker) de shell imutável (test-runner-worker, diagnostic-shell-worker) e autoria (test-author-worker), com readOnlyShellCapability, readonly-shell-elevation e auditoria pré/pós de working tree."
+    },
+    {
+      "id": "D05",
+      "title": "Planejamento opt-in de modelo e esforço por papel",
+      "decision": "Resolver modelo e esforço separadamente por papel, com herança por padrão. Validar no mecanismo nativo antes de despachar. Sem canal interativo, --model-plan retorna MP001 e aceita-se nova execução com overrides sem a flag. Registrar solicitado, resolvido e efetivo na Camada 1."
+    },
+    {
+      "id": "D06",
+      "title": "Banner canônico restrito aos orquestradores SDD",
+      "decision": "Emitir o banner Unicode SDD + robô somente na primeira resposta de solution-builder e orchestrator-builder, com fonte única em skills/solution-builder/references/banner.md, sem 14º agente, sem 8ª skill e sem arquivo de imagem em runtime."
+    }
+  ],
+  "notes": "Projeto existente (sdd-builder-plugin v1.6.0) com documentação ativa em AGENTS.md (raiz do marketplace) e sdd-builder/README.md. F01–F07 semeadas como done com evidências da base atual; F08 adicionada como todo para resolver incompatibilidade de tools no Antigravity CLI e endurecer validação Apple/Xcode."
+}
