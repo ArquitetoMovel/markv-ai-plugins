@@ -1,0 +1,31 @@
+# Plano de Implementação: Planejamento Interativo de Modelos e Esforço de Raciocínio por Harness (`--model-plan`)
+
+**Pré-requisitos:**
+- Python 3.9+ disponível no ambiente (biblioteca padrão apenas, sem dependências externas)
+- Node.js 22+ e npm instalados em `sdd-builder/opencode/` para checagem de regressão do adaptador OpenCode 2.2.6
+- Dependências F01, F03, F04, F05, F08, F09 e F10 implementadas e integradas no repositório `sdd-builder/`
+- Preservação integral dos 13 agentes sincronizados nos 5 empacotamentos físicos existentes, das 7 skills compartilhadas e do schema `1.0` de `docs/prd_map_progress.json`
+
+### Fase 1: Contrato Canônico de `--model-plan`, Descoberta Dinâmica e Observabilidade Camada 1
+
+**1. Política Canônica de `--model-plan` e Descoberta por Harness** - Evoluir `sdd-builder/skills/feature-builder/references/model-selection.md` preservando integralmente a herança padrão sem a flag e a matriz operacional existente dos seis harnesses, adicionando o contrato completo de planejamento interativo opt-in, a ordem de descoberta de catálogo e esforço de raciocínio em três níveis, a matriz informativa por família para os seis harnesses, a validação estrita contra o mecanismo real do host sem simulação textual, o bloqueio imediato em execuções não interativas e a trilha de auditoria no Plano Inicial. Consultar as Seções 3, 5 e 6 da especificação técnica para regras, códigos de bloqueio e formatos.
+
+**2. Opções de Invocação, Precedência de Overrides e Pacote de Agendamento** - Atualizar `sdd-builder/skills/feature-builder/references/parallel-execution.md` para incluir a flag de planejamento interativo e os overrides explícitos de modelo e esforço de raciocínio pelos seis papéis canônicos e por grupo com sua ordem de precedência, reforçar o bloqueio imediato em contexto não interativo e incorporar os campos de esforço de raciocínio no Pacote Autocontido de Unidade. Consultar as Seções 5.1, 5.4, 5.5 e 6.1 da especificação técnica para a semântica completa.
+
+**3. Extensão Retrocompatível da Camada 1 (`ledger.json` e `checkpoint.md`)** - Evoluir `sdd-builder/skills/feature-builder/references/wave-execution.md` para adicionar os campos de auditoria de esforço de raciocínio e o bloco opcional de planejamento de modelos diretamente nos schemas existentes de ledger e no template de checkpoint, preservando integralmente a retrocompatibilidade com ledgers anteriores e todas as garantias de capacidades e desvios de orquestração. Consultar as Seções 6.2 e 6.3 da especificação técnica para os schemas e exemplos estruturados.
+
+### Fase 2: Propagação nos Workers e Integração nas Skills Orquestradoras
+
+**4. Contrato de Entrada e Retorno dos Workers Folha** - Atualizar `sdd-builder/skills/work-unit/SKILL.md` para propagar origem, valor solicitado e valor resolvido de esforço de raciocínio no Pacote Autocontido, reforçar que o worker nunca troca nem simula modelo ou esforço de raciocínio via texto e incluir os campos de auditoria de raciocínio no formato obrigatório de retorno. Consultar as Seções 5.4 e 6.1 da especificação técnica para os literais de indisponibilidade e invariantes.
+
+**5. Suporte a `--model-plan` na Etapa 2 (`spec-builder`)** - Atualizar `sdd-builder/skills/spec-builder/SKILL.md` para aceitar a flag opt-in e os overrides explícitos do papel de especificação preservando o fluxo atual quando ausentes, aplicar a descoberta e validação antes de iniciar especificações ou gravar artefatos, tratar o bloqueio não interativo em modo batch e propagar modelo e esforço de raciocínio resolvidos no pacote de cada worker de especificação. Consultar as Seções 4, 5 e 6.1 da especificação técnica para a integração da Etapa 2.
+
+**6. Suporte a `--model-plan` e Auditoria na Etapa 3 (`feature-builder`)** - Atualizar `sdd-builder/skills/feature-builder/SKILL.md` para incorporar a flag opt-in e os overrides pelos seis papéis e grupos nas entradas, regras de override e casos de borda, executar o planejamento e a validação real no Plano Inicial antes de alterar arquivos ou marcar progresso no roadmap, propagar os metadados de raciocínio nos pacotes de unidade e exibir a trilha completa no Relatório Final. Consultar as Seções 4, 5 e 6.3 da especificação técnica para o alinhamento entre os passos da Etapa 3.
+
+**7. Integração no Pipeline Contínuo (`orchestrator-builder` e `dag-scheduler`)** - Atualizar `sdd-builder/skills/orchestrator-builder/SKILL.md` e `sdd-builder/skills/orchestrator-builder/references/dag-scheduler.md` para suportar a flag opt-in e os overrides por papel e grupo nas opções e no pré-voo, propagar modelo e esforço de raciocínio tanto para workers de especificação quanto para unidades de desenvolvimento no pool único e estender de forma retrocompatível o ledger, o checkpoint e o Relatório Final consolidado. Consultar as Seções 4, 5 e 6 da especificação técnica para consistência com o agendador DAG.
+
+### Fase 3: Sincronização de Agentes nas Três Árvores e Documentação
+
+**8. Sincronização em Lockstep dos Quatro Agentes Afetados** - Atualizar `sdd-builder/agents/sdd-builder.md`, `sdd-builder/agents/sdd-spec-builder.md`, `sdd-builder/agents/sdd-feature-builder.md` e `sdd-builder/agents/sdd-test-specialist.md` incorporando o encaminhamento e suporte opt-in ao planejamento interativo de modelos e esforço de raciocínio, o bloqueio não interativo e a propagação dos campos de auditoria no pacote e retorno dos workers, replicando os corpos byte-a-byte para `sdd-builder/copilot-agents/` e regenerando os espelhos em `sdd-builder/antigravity-agents/` via utilitário determinístico de sincronização sem alterar a contagem de treze agentes. Consultar as Seções 4 e 5 da especificação técnica para o escopo exato de cada agente.
+
+**9. Documentação Operacional no `README.md`** - Atualizar `sdd-builder/README.md` para documentar o uso opt-in da flag de planejamento interativo, a preservação integral do comportamento padrão quando omitida, a ordem de descoberta nos seis harnesses, exemplos de invocação interativa e não interativa com overrides explícitos por papel e grupo, a proibição de simulação textual e a observabilidade de esforço de raciocínio na Camada 1 e nos relatórios. Consultar as Seções 4, 5 e 6 da especificação técnica para os tópicos obrigatórios.
