@@ -44,7 +44,8 @@
     {
       "name": "sdd-builder-plugin",
       "source": "./sdd-builder",
-      "version": "2.0.3",
+      "version": "2.0.4",
+      "logo": "assets/logo.svg",
       "description": "Desenvolvimento orientado a spec para projetos e soluções multiprojeto: PRDs incrementais, contratos por revisão e implementação isolada com líder e artefatos replicados",
       "category": "development",
       "keywords": ["sdd", "spec-driven-development", "prd", "spec", "feature-builder", "roadmap", "multi-project", "solution"]
