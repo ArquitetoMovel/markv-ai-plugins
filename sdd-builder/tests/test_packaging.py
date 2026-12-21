@@ -70,6 +70,7 @@ FRONTMATTER_SPLIT_RE = re.compile(
 TOP_LEVEL_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:(.*)$")
 
 PLUGIN_MANIFEST_RELPATHS: Dict[str, str] = {
+    "codex": ".codex-plugin/plugin.json",
     "claude": ".claude-plugin/plugin.json",
     "cursor": ".cursor-plugin/plugin.json",
     "copilot": ".plugin/plugin.json",
@@ -764,6 +765,15 @@ class TestAntigravityPackaging(unittest.TestCase):
 
     # TC05 — AC2
     def test_host_specific_manifest_and_frontmatter_rules(self) -> None:
+        codex = json.loads(
+            (PLUGIN_ROOT / PLUGIN_MANIFEST_RELPATHS["codex"]).read_text(encoding="utf-8")
+        )
+        self.assertEqual(codex["skills"], "./skills/")
+        for field in ("logo", "composerIcon"):
+            path = codex["interface"][field]
+            self.assertEqual(path, "./assets/logo.svg")
+            self.assertTrue((PLUGIN_ROOT / path).is_file())
+
         # Regras de manifests no repositório real
         for host in ("claude", "cursor", "antigravity"):
             rel_path = PLUGIN_MANIFEST_RELPATHS[host]
