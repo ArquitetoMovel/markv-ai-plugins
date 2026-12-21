@@ -1,6 +1,6 @@
 # SDD Builder para OpenCode
 
-Adaptação do `sdd-builder` 2.0.2 para **OpenCode 2.2.6**, com 13 agentes, sete skills
+Adaptação do `sdd-builder` 2.0.3 para **OpenCode 2.2.6**, com 13 agentes, sete skills
 canônicas, uma skill de adaptação e cinco comandos. Requer Node.js 22+ e Git nos
 projetos que receberão implementação. O workspace neutro de uma solução não exige Git.
 
@@ -95,10 +95,10 @@ O pacote está preparado para publicação; não foi publicado por esta implemen
 Depois de publicado, a instalação será:
 
 ```bash
-npx --yes opencode-sdd-builder@2.0.2 install --project /caminho/do/projeto --npm
+npx --yes opencode-sdd-builder@2.0.3 install --project /caminho/do/projeto --npm
 ```
 
-`--npm` grava `opencode-sdd-builder@2.0.2`, sem depender do cache temporário do npx.
+`--npm` grava `opencode-sdd-builder@2.0.3`, sem depender do cache temporário do npx.
 Para testar antes da publicação, use `npm pack`, instale o tarball em um diretório
 externo e execute seu binário sem `--npm`, mantendo essa instalação disponível.
 
@@ -146,7 +146,7 @@ do checkout, sem chamar LLMs. Após aprovação, gera o pacote npm e verifica qu
 contém somente o adaptador OpenCode e os recursos SDD necessários.
 
 Baixe o artefato `opencode-sdd-builder-<número-do-build>` na execução do workflow.
-Ele contém `opencode-sdd-builder-2.0.2.tgz` e `SHA256SUMS`, com retenção de 30 dias.
+Ele contém `opencode-sdd-builder-2.0.3.tgz` e `SHA256SUMS`, com retenção de 30 dias.
 O checksum referencia o nome do tarball no mesmo diretório. Em Linux, confira com
 `sha256sum --check SHA256SUMS`; em macOS, com `shasum -a 256 -c SHA256SUMS`.
 
@@ -154,7 +154,7 @@ Para instalar sem clonar o marketplace, extraia o artefato e execute:
 
 ```bash
 # Execute no diretório onde extraiu o artefato do GitHub Actions.
-npm install --prefix "$HOME/.local/share/sdd-builder-opencode" ./opencode-sdd-builder-2.0.2.tgz
+npm install --prefix "$HOME/.local/share/sdd-builder-opencode" ./opencode-sdd-builder-2.0.3.tgz
 node "$HOME/.local/share/sdd-builder-opencode/node_modules/opencode-sdd-builder/dist/cli.js" install --project /caminho/do/projeto
 ```
 

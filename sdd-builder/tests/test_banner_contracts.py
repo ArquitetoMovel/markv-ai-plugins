@@ -478,15 +478,18 @@ class TestBannerContracts(unittest.TestCase):
         self.assertIn("gif", lowered)
         self.assertIn("image_required", text)
         self.assertIn("`false`", text)
+        allowed_plugin_icons = {PLUGIN_ROOT / "assets" / "logo.svg"}
         image_hits = [
             path
             for path in PLUGIN_ROOT.rglob("*")
-            if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
+            if path.is_file()
+            and path.suffix.lower() in IMAGE_SUFFIXES
+            and path not in allowed_plugin_icons
         ]
         self.assertEqual(
             image_hits,
             [],
-            f"BAN007: arquivo de imagem encontrado no plugin: {image_hits}",
+            f"BAN007: arquivo de imagem inesperado encontrado no plugin: {image_hits}",
         )
 
     def test_packaging_keeps_thirteen_agents_seven_skills_five_hosts(self) -> None:

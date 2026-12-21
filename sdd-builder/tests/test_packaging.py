@@ -297,12 +297,18 @@ def _copy_isolated_fixture(tmp_base: Path) -> Tuple[Path, Path]:
     shutil.copy2(PLUGIN_ROOT / "opencode" / "package.json", opencode_dst)
     shutil.copy2(PLUGIN_ROOT / "README.md", plugin_root / "README.md")
 
-    # 4. Diretórios de agentes e skills compartilhadas
+    # 4. Diretórios de agentes, assets e skills compartilhadas
     ignore_junk = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
     for folder_name in ("agents", "copilot-agents", "antigravity-agents", "skills"):
         shutil.copytree(
             PLUGIN_ROOT / folder_name,
             plugin_root / folder_name,
+            ignore=ignore_junk,
+        )
+    if (PLUGIN_ROOT / "assets").is_dir():
+        shutil.copytree(
+            PLUGIN_ROOT / "assets",
+            plugin_root / "assets",
             ignore=ignore_junk,
         )
 
@@ -1592,6 +1598,36 @@ class TestAntigravityPackaging(unittest.TestCase):
             self.assertEqual(chk_checked.get("agent_count"), EXPECTED_AGENT_COUNT)
             self.assertEqual(chk_checked.get("forbidden_antigravity_tools_found"), 0)
             self.assertEqual(_find_temp_packaging_artifacts(tmp_dest.parent), [])
+
+    def test_logo_asset_exported_and_audited(self) -> None:
+        """Garante que assets/logo.svg é declarado, exportado e auditado contra drift."""
+        logo_src = PLUGIN_ROOT / "assets" / "logo.svg"
+        self.assertTrue(logo_src.is_file(), "assets/logo.svg deve existir no plugin.")
+
+        for rel_manifest in (".antigravity-plugin/plugin.json", ".cursor-plugin/plugin.json"):
+            data = json.loads((PLUGIN_ROOT / rel_manifest).read_text(encoding="utf-8"))
+            self.assertEqual(data.get("logo"), "assets/logo.svg")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dest = Path(tmp) / "installed-logo-check"
+            exp_proc, exp_res = _run_packaging_cli(
+                ["--export-bundle", str(tmp_dest), "--json"]
+            )
+            self.assertEqual(exp_proc.returncode, 0, exp_proc.stderr)
+            self.assertEqual(exp_res.get("status"), "ok")
+            exported_logo = tmp_dest / "assets" / "logo.svg"
+            self.assertTrue(exported_logo.is_file())
+            self.assertEqual(exported_logo.read_bytes(), logo_src.read_bytes())
+
+            # Adultera logo instalado e verifica detecção AGY003
+            exported_logo.write_text("<svg/>", encoding="utf-8")
+            audit_proc, audit_res = _run_packaging_cli(
+                ["--check-installed", str(tmp_dest), "--json"]
+            )
+            self.assertEqual(audit_proc.returncode, 1)
+            self.assertEqual(audit_res.get("status"), "error")
+            codes = [err.get("code") for err in audit_res.get("errors", [])]
+            self.assertIn("AGY003", codes)
 
 
 if __name__ == "__main__":
