@@ -800,6 +800,8 @@ class TestAntigravityPackaging(unittest.TestCase):
         )
         self.assertEqual(grok_manifest.get("agents"), "agents/")
         self.assertEqual(grok_manifest.get("skills"), ["skills/"])
+        self.assertEqual(grok_manifest.get("logo"), "assets/logo.svg")
+        self.assertTrue((PLUGIN_ROOT / "assets" / "logo.svg").is_file())
 
         # Regras de frontmatter em agents/*.md
         claude_files = sorted((PLUGIN_ROOT / "agents").glob("sdd-*.md"))
@@ -1614,9 +1616,24 @@ class TestAntigravityPackaging(unittest.TestCase):
         logo_src = PLUGIN_ROOT / "assets" / "logo.svg"
         self.assertTrue(logo_src.is_file(), "assets/logo.svg deve existir no plugin.")
 
-        for rel_manifest in (".antigravity-plugin/plugin.json", ".cursor-plugin/plugin.json"):
+        for rel_manifest in (
+            ".antigravity-plugin/plugin.json",
+            ".cursor-plugin/plugin.json",
+            "plugin.json",
+        ):
             data = json.loads((PLUGIN_ROOT / rel_manifest).read_text(encoding="utf-8"))
             self.assertEqual(data.get("logo"), "assets/logo.svg")
+
+        for rel_marketplace in MARKETPLACE_MANIFEST_EXPECTED_NAMES:
+            marketplace = json.loads(
+                (MARKETPLACE_ROOT / rel_marketplace).read_text(encoding="utf-8")
+            )
+            entry = next(
+                plugin
+                for plugin in marketplace["plugins"]
+                if plugin.get("name") == "sdd-builder-plugin"
+            )
+            self.assertEqual(entry.get("logo"), "assets/logo.svg")
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dest = Path(tmp) / "installed-logo-check"

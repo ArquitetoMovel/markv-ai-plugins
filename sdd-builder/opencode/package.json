@@ -1,6 +1,6 @@
 {
   "name": "opencode-sdd-builder",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Fluxo SDD com PRD, specs, especialistas e soluções multiprojeto para OpenCode",
   "type": "module",
   "license": "MIT",

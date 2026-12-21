@@ -1573,18 +1573,31 @@ def _check_host_manifest_rules(
                 }
             )
 
-    for logo_host in ("antigravity", "cursor"):
+    for logo_host in ("antigravity", "cursor", "grok"):
         host_data = plugin_manifests.get(logo_host)
-        if host_data is not None and "logo" in host_data:
-            logo_error = _validate_logo_field(host_data.get("logo"), plugin_root)
-            if logo_error is not None:
-                errors.append(
-                    {
-                        "code": "PKG003",
-                        "file": PLUGIN_MANIFEST_RELPATHS[logo_host],
-                        "message": logo_error,
-                    }
-                )
+        if host_data is None:
+            continue
+        if "logo" not in host_data:
+            errors.append(
+                {
+                    "code": "PKG003",
+                    "file": PLUGIN_MANIFEST_RELPATHS[logo_host],
+                    "message": (
+                        "Campo obrigatório 'logo' ausente em "
+                        f"{PLUGIN_MANIFEST_RELPATHS[logo_host]}."
+                    ),
+                }
+            )
+            continue
+        logo_error = _validate_logo_field(host_data.get("logo"), plugin_root)
+        if logo_error is not None:
+            errors.append(
+                {
+                    "code": "PKG003",
+                    "file": PLUGIN_MANIFEST_RELPATHS[logo_host],
+                    "message": logo_error,
+                }
+            )
 
     copilot_data = plugin_manifests.get("copilot")
     if copilot_data is not None:
@@ -1644,6 +1657,7 @@ def _check_metadata_drift(
     marketplace_manifests: Dict[str, Dict[str, Any]],
     opencode_data: Optional[Dict[str, Any]],
     errors: List[Dict[str, str]],
+    plugin_root: Optional[Path] = None,
 ) -> Tuple[str, str]:
     """Valida sincronização de metadados comuns entre todos os manifests (PKG002)."""
     reference_host: Optional[str] = None
@@ -1771,6 +1785,18 @@ def _check_metadata_drift(
                         ),
                     }
                 )
+
+        logo_error = _validate_logo_field(entry.get("logo"), plugin_root)
+        if logo_error is not None:
+            errors.append(
+                {
+                    "code": "PKG003",
+                    "file": rel_label,
+                    "message": (
+                        f"Entrada '{PLUGIN_NAME}' em {rel_label}: {logo_error}"
+                    ),
+                }
+            )
 
         source_val = entry.get("source")
         if not isinstance(source_val, str) or not source_val.strip():
@@ -2058,7 +2084,11 @@ def run_check(
 
     # 3. Drift de metadados comuns (PKG002)
     plugin_name, plugin_version = _check_metadata_drift(
-        plugin_manifests, marketplace_manifests, opencode_data, errors
+        plugin_manifests,
+        marketplace_manifests,
+        opencode_data,
+        errors,
+        plugin_root=plugin_root,
     )
 
     # 4. Contagem e conjunto de agentes (PKG004)
