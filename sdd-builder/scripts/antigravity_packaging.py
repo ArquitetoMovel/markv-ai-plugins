@@ -27,8 +27,9 @@ DEFAULT_ANTIGRAVITY_DEST = (
 IGNORED_BUNDLE_NAMES: frozenset[str] = frozenset({"__pycache__", ".DS_Store"})
 IGNORED_BUNDLE_SUFFIXES: Tuple[str, ...] = (".pyc",)
 BUNDLE_TOP_LEVEL_ENTRIES: frozenset[str] = frozenset(
-    {"plugin.json", "agents", "skills", "README.md"}
+    {"plugin.json", "agents", "skills", "README.md", "assets"}
 )
+VALID_LOGO_SUFFIXES: Tuple[str, ...] = (".svg", ".png", ".jpg", ".jpeg", ".webp")
 _DEFAULT_DEST_SENTINEL = object()
 
 COORDINATOR_SLUGS: frozenset[str] = frozenset(
@@ -994,11 +995,89 @@ def _audit_bundle_directory(
             }
         )
 
+    # 4.1 Valida assets/ (quando presente na fonte) e logo declarado no manifesto
+    assets_src = plugin_root / "assets"
+    has_source_assets = assets_src.is_dir()
+    if has_source_assets:
+        source_asset_files = _collect_tree_files(assets_src)
+        installed_assets_dir = bundle_dir / "assets"
+        if not installed_assets_dir.is_dir():
+            mismatched_files += max(1, len(source_asset_files))
+            errors.append(
+                {
+                    "code": "AGY003",
+                    "file": "assets/",
+                    "message": "Diretório obrigatório 'assets/' ausente no bundle.",
+                }
+            )
+        else:
+            installed_asset_files = _collect_tree_files(installed_assets_dir)
+            for missing_rel in sorted(
+                set(source_asset_files.keys()) - set(installed_asset_files.keys())
+            ):
+                mismatched_files += 1
+                errors.append(
+                    {
+                        "code": "AGY003",
+                        "file": f"assets/{missing_rel}",
+                        "message": (
+                            f"Arquivo obrigatório 'assets/{missing_rel}' ausente no bundle."
+                        ),
+                    }
+                )
+            for extra_rel in sorted(
+                set(installed_asset_files.keys()) - set(source_asset_files.keys())
+            ):
+                mismatched_files += 1
+                errors.append(
+                    {
+                        "code": "AGY003",
+                        "file": f"assets/{extra_rel}",
+                        "message": (
+                            f"Arquivo extra não sincronizado encontrado em 'assets/{extra_rel}'."
+                        ),
+                    }
+                )
+            for common_rel in sorted(
+                set(source_asset_files.keys()) & set(installed_asset_files.keys())
+            ):
+                if _sha256_file(installed_asset_files[common_rel]) != _sha256_file(
+                    source_asset_files[common_rel]
+                ):
+                    mismatched_files += 1
+                    errors.append(
+                        {
+                            "code": "AGY003",
+                            "file": f"assets/{common_rel}",
+                            "message": (
+                                f"Hash SHA-256 de 'assets/{common_rel}' diverge da fonte."
+                            ),
+                        }
+                    )
+
+    logo_rel = source_manifest.get("logo")
+    if isinstance(logo_rel, str) and logo_rel.strip():
+        installed_logo = bundle_dir / logo_rel
+        if not installed_logo.is_file():
+            mismatched_files += 1
+            errors.append(
+                {
+                    "code": "AGY003",
+                    "file": logo_rel,
+                    "message": f"Arquivo de logo declarado '{logo_rel}' ausente no bundle.",
+                }
+            )
+
     # 5. Detecta entradas extras inesperadas na raiz do bundle
+    allowed_top_level = (
+        BUNDLE_TOP_LEVEL_ENTRIES
+        if has_source_assets
+        else BUNDLE_TOP_LEVEL_ENTRIES - {"assets"}
+    )
     for entry in sorted(bundle_dir.iterdir(), key=lambda p: p.name):
         if _is_ignored_bundle_entry(entry.name):
             continue
-        if entry.name not in BUNDLE_TOP_LEVEL_ENTRIES:
+        if entry.name not in allowed_top_level:
             mismatched_files += 1
             errors.append(
                 {
@@ -1134,6 +1213,17 @@ def export_bundle(
             exit_code=1,
         )
 
+    logo_value = manifest_data.get("logo")
+    if logo_value is not None:
+        logo_error = _validate_logo_field(logo_value, plugin_root)
+        if logo_error is not None:
+            raise PackagingError(
+                "PKG003",
+                logo_error,
+                file=".antigravity-plugin/plugin.json",
+                exit_code=1,
+            )
+
     # Valida os 13 perfis em antigravity-agents/ antes de criar staging
     agent_files = sorted(agents_src.glob("sdd-*.md"))
     if len(agent_files) != EXPECTED_AGENT_COUNT:
@@ -1191,6 +1281,13 @@ def export_bundle(
             staging_dir / "skills",
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
         )
+        assets_src = plugin_root / "assets"
+        if assets_src.is_dir():
+            shutil.copytree(
+                assets_src,
+                staging_dir / "assets",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
+            )
         shutil.copy2(readme_src, staging_dir / "README.md")
 
         # Pós-validação completa no staging ANTES de tocar no dest_dir
@@ -1404,9 +1501,30 @@ def _load_json_object(
     return data
 
 
+def _validate_logo_field(
+    logo_value: Any,
+    plugin_root: Optional[Path] = None,
+) -> Optional[str]:
+    """Valida caminho relativo do campo 'logo' e existência do arquivo na fonte."""
+    if not isinstance(logo_value, str) or not logo_value.strip():
+        return "Campo 'logo' deve ser uma string não vazia com caminho relativo ao plugin."
+    cleaned = logo_value.strip()
+    if "://" in cleaned or cleaned.startswith("/") or ".." in Path(cleaned).parts:
+        return f"Campo 'logo' deve ser um caminho relativo seguro dentro do plugin: {cleaned!r}."
+    if not cleaned.lower().endswith(VALID_LOGO_SUFFIXES):
+        return (
+            f"Campo 'logo' deve apontar para imagem ({', '.join(VALID_LOGO_SUFFIXES)}): "
+            f"{cleaned!r}."
+        )
+    if plugin_root is not None and not (plugin_root / cleaned).is_file():
+        return f"Arquivo referenciado em 'logo' não encontrado em '{cleaned}'."
+    return None
+
+
 def _check_host_manifest_rules(
     plugin_manifests: Dict[str, Dict[str, Any]],
     errors: List[Dict[str, str]],
+    plugin_root: Optional[Path] = None,
 ) -> None:
     """Valida regras específicas de host nos manifests do plugin (PKG003)."""
     for host in ("claude", "cursor", "antigravity"):
@@ -1454,6 +1572,19 @@ def _check_host_manifest_rules(
                     ),
                 }
             )
+
+    for logo_host in ("antigravity", "cursor"):
+        host_data = plugin_manifests.get(logo_host)
+        if host_data is not None and "logo" in host_data:
+            logo_error = _validate_logo_field(host_data.get("logo"), plugin_root)
+            if logo_error is not None:
+                errors.append(
+                    {
+                        "code": "PKG003",
+                        "file": PLUGIN_MANIFEST_RELPATHS[logo_host],
+                        "message": logo_error,
+                    }
+                )
 
     copilot_data = plugin_manifests.get("copilot")
     if copilot_data is not None:
@@ -1923,7 +2054,7 @@ def run_check(
     )
 
     # 2. Regras específicas de host (PKG003)
-    _check_host_manifest_rules(plugin_manifests, errors)
+    _check_host_manifest_rules(plugin_manifests, errors, plugin_root=plugin_root)
 
     # 3. Drift de metadados comuns (PKG002)
     plugin_name, plugin_version = _check_metadata_drift(
