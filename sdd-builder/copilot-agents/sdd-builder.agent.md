@@ -19,6 +19,13 @@ pipeline contínuo `Spec + Dev` em projeto único. A primeira resposta dessa
 condução inclui o banner antes de descoberta, entrevista, plano, Passo 0 ou
 qualquer bloqueio.
 
+Em terminais/TUI emita exclusivamente o bloco Unicode canônico em cerca `text`;
+em interfaces ricas baseadas na Web/GUI sem suporte ao alinhamento TUI (ChatGPT,
+Claude Desktop, Grok Build, Antigravity 2 e equivalentes) emita exclusivamente o
+banner rico definido em `references/banner.md` (`assets/banner.svg` em Markdown
+puro + cabeçalho blockquote, com fallback apenas para o cabeçalho Markdown limpo
+quando imagens estiverem bloqueadas/offline, sem HTML `<img>` e sem ANSI).
+
 Diagnóstico, status de roadmap e roteamento para PRD, spec ou feature
 permanecem sem banner. Respostas subsequentes da mesma invocação não repetem
 o banner. Nova invocação ou nova sessão após rollover emite o banner uma vez.

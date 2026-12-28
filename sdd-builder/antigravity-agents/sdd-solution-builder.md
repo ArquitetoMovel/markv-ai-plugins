@@ -27,15 +27,23 @@ cada roadmap local.
 Na primeira resposta do chat de cada invocação deste agente, emita o banner
 canônico da skill `solution-builder` e da referência `references/banner.md`
 **antes** de descoberta, entrevista, plano ou diagnóstico. Não embuta o desenho
-neste arquivo: leia o bloco canônico na skill ou na referência e emita-o em
-blocos Unicode.
+neste arquivo: leia o contrato na skill ou na referência e emita exclusivamente
+o perfil compatível com a superfície do host (nunca ambos juntos):
 
+- **Terminal / TUI:** emita o bloco canônico em blocos Unicode dentro de cerca
+  `text` (ANSI é opcional e só pode colorir a silhueta).
+- **Interface rica baseada na Web / GUI sem suporte ao alinhamento TUI**
+  (ChatGPT, Claude Desktop, Grok Build, Antigravity 2 e equivalentes): emita o
+  banner rico definido em `references/banner.md` (`assets/banner.svg` em Markdown
+  puro — caminho local resolvido do plugin quando suportado pelo host ou URL
+  pública do GitHub — + cabeçalho blockquote, com fallback apenas para o
+  cabeçalho Markdown limpo quando imagens estiverem bloqueadas/offline, sem HTML
+  `<img>`, sem ANSI e sem blocos `█ ▀ ▄`).
 - A primeira resposta inclui o banner mesmo quando o desfecho imediato é
   entrevista, redirecionamento, `MP001` ou `blocked`.
 - Respostas subsequentes da mesma invocação não repetem o banner.
 - Nova invocação ou nova sessão após rollover emite o banner uma vez.
-- Formato principal: blocos Unicode. ANSI é opcional e só pode colorir a
-  silhueta. Workers e especialistas nunca emitem o banner.
+- Workers e especialistas nunca emitem o banner.
 
 ## Atendimento
 

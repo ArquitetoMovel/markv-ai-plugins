@@ -39,17 +39,18 @@ Analisar os ADRs formais gerados em `docs/adrs/generated/`, descobrir conexoes a
 - **Conceito**: Um ADR faz um ajuste incremental ou extensao pontual a uma decisao previa sem substitui-la por completo.
 - **Criterios**: Alta similaridade (> 60%), intervalo temporal curto (< 6 meses) e escopo de refinamento.
 
-## Regras de Formatacao e Limites de Links
+## Regras de Formatacao, Nomenclatura e Limites de Links
 
 1. **Apenas Cabecalhos Modificados**: As 7 secoes de conteudo do MADR nunca devem ser alteradas; apenas os metadados do cabecalho sao atualizados.
-2. **Links Clicaveis em Markdown**:
-   - Mesmo modulo: `[ADR-005: Titulo](./ADR-005-titulo.md)`
+2. **Validacao de Conformidade de Nomenclatura**: Todos os arquivos de ADR em `{adrs-path}` (seja em `docs/adrs/generated/` por modulo ou em diretorio plano como `docs/adrs/`) devem seguir `^ADR-\d{3}-[a-z0-9]+(-[a-z0-9]+)*\.md$` e ter o prefixo `ADR-NNN` coerente com o titulo `# ADR-NNN:`. Caso existam arquivos fora do padrao (ex.: `0001-*.md`, `ADR-XXX-*.md`, acentos no slug ou divergencia entre numero do arquivo e titulo H1), registrar explicitamente no relatorio de validacao com o nome canonico sugerido (sem renomear silenciosamente sem autorizacao).
+3. **Links Clicaveis em Markdown**:
+   - Mesmo diretorio/modulo: `[ADR-005: Titulo](./ADR-005-titulo.md)`
    - Modulo diferente: `[ADR-003: Titulo](../API/ADR-003-titulo.md)`
-3. **Limites por ADR**:
+4. **Limites por ADR**:
    - Maximo de 3 links em `Depends on`.
    - Maximo de 3 links em `Related to`.
    - Sem limite para `Supersedes` e `Amends` (geralmente 0 a 1).
-4. **Preservacao de Links Manuais**: Relacionamentos ja definidos manualmente pelo usuario tem prioridade absoluta e sao sempre preservados.
+5. **Preservacao de Links Manuais**: Relacionamentos ja definidos manualmente pelo usuario tem prioridade absoluta e sao sempre preservados.
 
 ## Exemplo de Cabecalho Atualizado
 
@@ -73,4 +74,4 @@ Analisar os ADRs formais gerados em `docs/adrs/generated/`, descobrir conexoes a
 
 Ao finalizar a execucao, o `adr-linker` emite relatorios detalhados em `{OUTPUT_DIR}/`:
 - Relatorio de Relacionamentos: `{output-dir}/adr-link-report-{timestamp}.md`
-- Relatorio de Validacao de Links: `{output-dir}/adr-link-validation-{timestamp}.md`
+- Relatorio de Validacao de Links e Nomenclatura: `{output-dir}/adr-link-validation-{timestamp}.md` (incluindo checagem de `^ADR-\d{3}-[a-z0-9]+(-[a-z0-9]+)*\.md$` e coerencia entre arquivo e titulo `# ADR-NNN:`)

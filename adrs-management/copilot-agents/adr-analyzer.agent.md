@@ -50,7 +50,7 @@ Passos de Analise:
    - Investigar data de introducao via `git log --follow --diff-filter=A`.
    - Analisar mensagens de commit para entender motivacoes tecnicas ("migration", "optimization", "security").
 5. **Passo 4 (Geracao de Arquivos e Indice)**:
-   - Criar arquivo individual em `{OUTPUT_DIR}/potential-adrs/{must-document|consider}/{MODULE}/nome-da-decisao-em-kebab-case.md`.
+   - Criar arquivo individual em `{OUTPUT_DIR}/potential-adrs/{must-document|consider}/{MODULE}/nome-da-decisao-em-kebab-case.md` (slug ASCII minusculo sem acentos `^[a-z0-9]+(-[a-z0-9]+)*\.md$`, pronto para ser prefixado como `ADR-NNN-<slug>.md` na Fase 3).
    - Atualizar `{OUTPUT_DIR}/potential-adrs-index.md`.
 
 ## Diretrizes Operacionais

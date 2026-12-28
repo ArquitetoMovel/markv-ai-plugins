@@ -72,6 +72,8 @@ Assistente para scaffold de novos plugins de IA multiplataforma neste repositór
 
 ### sdd-builder-plugin
 
+<img src="./assets/sdd-builder.png" alt="Robô em pixel art do SDD Builder" width="80" height="80">
+
 Jornada completa de desenvolvimento orientado a spec, do PRD até a feature implementada, com o roadmap `docs/prd_map_progress.json` amarrando as três etapas.
 
 - **Modo solução (1.4.0):** workspace pode não ter Git; um projeto líder mantém os artefatos globais e publica cópias em `docs/solutions/<solution-id>/` de todos os participantes. PRDs, roadmaps, features e SPECs permanecem no `docs/` de cada projeto.
