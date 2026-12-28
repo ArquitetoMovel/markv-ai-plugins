@@ -19,10 +19,14 @@ precisam de checkout Git validado.
 
 ## Banner canônico na primeira resposta
 
-Na primeira resposta do chat de cada invocação desta skill, emita o banner canônico em
-blocos Unicode **antes** de descoberta, entrevista, plano ou diagnóstico. A fonte
-canônica é [banner.md](references/banner.md). Incorpore o bloco abaixo, idêntico à
-referência e ao PRD. Espaços à esquerda fazem parte da silhueta.
+Na primeira resposta do chat de cada invocação desta skill, emita o banner canônico
+**antes** de descoberta, entrevista, plano ou diagnóstico. A fonte canônica é
+[banner.md](references/banner.md). Escolha **exatamente um** perfil conforme a
+superfície do host (nunca emita os dois juntos):
+
+- **Terminal / CLI / TUI** (Claude Code CLI, GitHub Copilot CLI, OpenCode TUI,
+  Antigravity CLI, Codex CLI e terminais monoespaçados): incorpore o bloco Unicode
+  abaixo, idêntico à referência e ao PRD (espaços à esquerda fazem parte da silhueta):
 
 ```text
           ▄▄
@@ -40,12 +44,26 @@ referência e ao PRD. Espaços à esquerda fazem parte da silhueta.
     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 ```
 
+- **Interface rica baseada na Web / GUI sem suporte ao alinhamento TUI** (ChatGPT,
+  Claude Desktop, Grok Build, Antigravity 2 e chats ricos equivalentes): emita o
+  banner rico em **Markdown puro** (sem HTML `<img>`, sem ANSI e sem blocos `█ ▀ ▄`)
+  usando `assets/banner.svg` — caminho local resolvido do plugin quando suportado pelo
+  host, URL pública do GitHub em ambientes Web/Cloud, ou apenas a linha blockquote como
+  fallback limpo se imagens estiverem bloqueadas/offline:
+
+```markdown
+![SDD Retro Arcade — Solution Builder](https://raw.githubusercontent.com/ArquitetoMovel/markv-ai-plugins/main/sdd-builder/assets/banner.svg)
+
+> **SDD · Solution Builder** — Coordenação de Solução Multiprojeto
+```
+
 - A primeira resposta inclui o banner mesmo quando o desfecho imediato é entrevista,
   redirecionamento, `MP001` ou `blocked`.
 - Respostas subsequentes da mesma invocação não repetem o banner.
 - Nova invocação ou nova sessão após rollover emite o banner uma vez.
-- Formato principal: blocos Unicode em cerca `text`. ANSI é opcional e só pode colorir;
-  nunca redesenha a silhueta. É proibido usar raster, emoji ou ASCII como formato
+- Formato principal em terminal: blocos Unicode em cerca `text`. ANSI é opcional no TUI
+  e só pode colorir; nunca redesenha a silhueta. Em interfaces ricas, use exclusivamente
+  o banner rico acima (nunca ANSI). É proibido usar raster, emoji ou ASCII como formato
   principal.
 - Workers (`spec-worker`, `work-unit`, `define_subagent`) e especialistas nunca emitem
   o banner. A sessão raiz já o emitiu; janelas filhas devolvem resumo sem o desenho.

@@ -15,7 +15,9 @@ Conduz um **pipeline contínuo de `Spec` + `Dev` em projeto único Git**, com **
 
 ## Banner canônico na primeira resposta
 
-Na primeira resposta do chat de cada invocação, emita o banner canônico em blocos Unicode **antes** do Passo 0, do Plano Inicial ou de qualquer bloqueio. Fonte canônica: [banner.md](../solution-builder/references/banner.md). Incorpore o bloco idêntico abaixo (espaços à esquerda fazem parte da silhueta):
+Na primeira resposta do chat de cada invocação, emita o banner canônico **antes** do Passo 0, do Plano Inicial ou de qualquer bloqueio. Fonte canônica: [banner.md](../solution-builder/references/banner.md). Escolha **exatamente um** perfil conforme a superfície do host (nunca emita os dois juntos):
+
+- **Terminal / CLI / TUI** (Claude Code CLI, GitHub Copilot CLI, OpenCode TUI, Antigravity CLI, Codex CLI e terminais monoespaçados): incorpore o bloco Unicode idêntico abaixo (espaços à esquerda fazem parte da silhueta):
 
 ```text
           ▄▄
@@ -33,9 +35,17 @@ Na primeira resposta do chat de cada invocação, emita o banner canônico em bl
     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 ```
 
+- **Interface rica baseada na Web / GUI sem suporte ao alinhamento TUI** (ChatGPT, Claude Desktop, Grok Build, Antigravity 2 e chats ricos equivalentes): emita o banner rico em **Markdown puro** (sem HTML `<img>`, sem ANSI e sem blocos `█ ▀ ▄`) usando `assets/banner.svg` — caminho local resolvido do plugin quando suportado pelo host, URL pública do GitHub em ambientes Web/Cloud, ou apenas a linha blockquote como fallback limpo se imagens estiverem bloqueadas/offline:
+
+```markdown
+![SDD Retro Arcade — Orchestrator Builder](https://raw.githubusercontent.com/ArquitetoMovel/markv-ai-plugins/main/sdd-builder/assets/banner.svg)
+
+> **SDD · Orchestrator Builder** — Pipeline Contínuo `Spec + Dev` (Projeto Único)
+```
+
 - A primeira resposta inclui o banner mesmo quando redireciona para `solution-builder`, quando `--model-plan` retorna `MP001` ou quando o desfecho imediato é `blocked`.
 - Respostas subsequentes da mesma invocação não repetem o banner. Nova invocação ou nova sessão após rollover emite o banner uma vez.
-- Formato principal: blocos Unicode em cerca `text` (ANSI só colore; proibido raster, emoji ou ASCII).
+- Formato principal em terminal: blocos Unicode em cerca `text` (ANSI só colore no TUI; proibido raster, emoji ou ASCII como formato principal). Em interfaces ricas, use exclusivamente o banner rico acima.
 - Workers (`spec-worker`, `work-unit`, `define_subagent`) e especialistas nunca emitem o banner. Não altera Passo 0, DAG, single-writer ou isolamento.
 
 ## Escopo, Composição e Distribuição

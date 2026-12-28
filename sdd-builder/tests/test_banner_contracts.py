@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -22,6 +23,17 @@ PRD_PATH = PLUGIN_ROOT / "docs" / "PRD.md"
 SPEC_PATH = PLUGIN_ROOT / "docs" / "F12-banner-em-pixel-art-dos-orquestradores-sdd" / "spec.md"
 README_PATH = PLUGIN_ROOT / "README.md"
 BANNER_PATH = SKILLS_DIR / "solution-builder" / "references" / "banner.md"
+BANNER_SVG_PATH = PLUGIN_ROOT / "assets" / "banner.svg"
+LOGO_SVG_PATH = PLUGIN_ROOT / "assets" / "logo.svg"
+RICH_BANNER_SVG_URL = (
+    "https://raw.githubusercontent.com/ArquitetoMovel/markv-ai-plugins/main/sdd-builder/assets/banner.svg"
+)
+RICH_WEB_HOSTS: Tuple[str, ...] = (
+    "ChatGPT",
+    "Claude Desktop",
+    "Grok Build",
+    "Antigravity 2",
+)
 SOLUTION_SKILL_PATH = SKILLS_DIR / "solution-builder" / "SKILL.md"
 ORCHESTRATOR_SKILL_PATH = SKILLS_DIR / "orchestrator-builder" / "SKILL.md"
 PACKAGING_SCRIPT = PLUGIN_ROOT / "scripts" / "antigravity_packaging.py"
@@ -478,13 +490,13 @@ class TestBannerContracts(unittest.TestCase):
         self.assertIn("gif", lowered)
         self.assertIn("image_required", text)
         self.assertIn("`false`", text)
-        allowed_plugin_icons = {PLUGIN_ROOT / "assets" / "logo.svg"}
+        allowed_plugin_visual_assets = {LOGO_SVG_PATH, BANNER_SVG_PATH}
         image_hits = [
             path
             for path in PLUGIN_ROOT.rglob("*")
             if path.is_file()
             and path.suffix.lower() in IMAGE_SUFFIXES
-            and path not in allowed_plugin_icons
+            and path not in allowed_plugin_visual_assets
         ]
         self.assertEqual(
             image_hits,
@@ -783,6 +795,90 @@ class TestBannerContracts(unittest.TestCase):
                 read_utf8(SKILLS_DIR / skill_name / "SKILL.md"),
                 f"{skill_name}/SKILL.md",
             )
+
+    def test_rich_banner_svg_asset_valid_and_exported_in_bundle(self) -> None:
+        """Garante que assets/banner.svg é SVG válido, autocontido, exportado e auditado."""
+        self.assertTrue(BANNER_SVG_PATH.is_file(), f"Banner SVG ausente: {BANNER_SVG_PATH}")
+        raw_svg = read_utf8(BANNER_SVG_PATH)
+        root = ET.fromstring(raw_svg)
+        self.assertTrue(root.tag.endswith("svg"), f"Raiz XML inesperada: {root.tag}")
+        self.assertEqual(root.attrib.get("viewBox"), "0 0 380 80")
+        self.assertEqual(root.attrib.get("width"), "380")
+        self.assertEqual(root.attrib.get("height"), "80")
+
+        lowered_svg = raw_svg.lower()
+        self.assertNotIn("<script", lowered_svg, "SVG não pode conter scripts.")
+        self.assertNotIn("http://", lowered_svg.replace("http://www.w3.org/2000/svg", ""))
+        self.assertNotIn("https://", lowered_svg)
+
+        # Paleta Retro Arcade alinhada a assets/logo.svg
+        for color in ("#FBBF24", "#22D3EE", "#0F172A", "#F8FAFC"):
+            self.assertIn(color, raw_svg)
+        self.assertIn("ORCHESTRATOR", raw_svg)
+        self.assertIn("SPEC-DRIVEN DEVELOPMENT", raw_svg)
+
+        with tempfile.TemporaryDirectory(prefix="sdd-rich-banner-bundle-") as tmp:
+            dest = Path(tmp) / "bundle"
+            exp_proc, exp_payload = run_packaging(["--export-bundle", str(dest), "--json"])
+            self.assertEqual(exp_proc.returncode, 0, exp_proc.stderr)
+            self.assertEqual(exp_payload.get("status"), "ok")
+            exported_banner = dest / "assets" / "banner.svg"
+            self.assertTrue(exported_banner.is_file(), "assets/banner.svg ausente no bundle.")
+            self.assertEqual(exported_banner.read_bytes(), BANNER_SVG_PATH.read_bytes())
+
+            # Adultera banner SVG instalado e valida detecção AGY003
+            exported_banner.write_text("<svg/>", encoding="utf-8")
+            audit_proc, audit_payload = run_packaging(["--check-installed", str(dest), "--json"])
+            self.assertEqual(audit_proc.returncode, 1)
+            self.assertEqual(audit_payload.get("status"), "error")
+            codes = [err.get("code") for err in audit_payload.get("errors", [])]
+            self.assertIn("AGY003", codes)
+
+    def test_rich_banner_contract_for_web_hosts_and_fallback(self) -> None:
+        """Valida contrato do banner rico (SVG + Markdown puro + fallback) sem alterar TUI."""
+        banner_md = read_utf8(BANNER_PATH)
+        orch_skill = read_utf8(ORCHESTRATOR_SKILL_PATH)
+        sol_skill = read_utf8(SOLUTION_SKILL_PATH)
+        readme = read_utf8(README_PATH)
+
+        # TUI preservado intacto e variante rica declarada em banner.md + skills
+        for text, label in (
+            (banner_md, "banner.md"),
+            (orch_skill, "orchestrator-builder/SKILL.md"),
+            (sol_skill, "solution-builder/SKILL.md"),
+        ):
+            self._assert_banner_identity(text, label)
+            lowered = text.lower()
+            self.assertIn("assets/banner.svg", text, f"{label} deve referenciar assets/banner.svg.")
+            self.assertIn(RICH_BANNER_SVG_URL, text, f"{label} deve conter a URL pública do SVG.")
+            self.assertIn("markdown puro", lowered, f"{label} deve exigir Markdown puro.")
+            self.assertIn("<img>", lowered, f"{label} deve proibir tags HTML <img>.")
+            self.assertIn("fallback", lowered, f"{label} deve prever fallback sem imagem.")
+            self.assertIn("caminho local", lowered, f"{label} deve prever caminho local em hosts GUI.")
+            self.assertIn("nunca", lowered)
+            for host in RICH_WEB_HOSTS:
+                self.assertIn(host, text, f"{label} deve citar o ambiente rico {host}.")
+
+        self.assertIn("sdd-orchestrator-rich", banner_md)
+        self.assertIn("rich-markdown-svg", banner_md)
+        self.assertIn("> **SDD · Orchestrator Builder**", banner_md)
+        self.assertIn("> **SDD · Solution Builder**", banner_md)
+        self.assertIn("> **SDD · Orchestrator Builder**", orch_skill)
+        self.assertIn("> **SDD · Solution Builder**", sol_skill)
+
+        # Agentes coordenadores nas 3 árvores instruem o perfil rico sem embutir o desenho TUI
+        for slug in COORDINATOR_SLUGS:
+            for label, body in self._coordinator_bodies(slug):
+                self._assert_no_banner_art(body, label)
+                self.assertIn("assets/banner.svg", body, f"{label} deve citar assets/banner.svg.")
+                for host in RICH_WEB_HOSTS:
+                    self.assertIn(host, body, f"{label} deve citar {host}.")
+
+        # README documenta os dois perfis e o ativo assets/banner.svg
+        self.assertIn("assets/banner.svg", readme)
+        self.assertIn("sdd-orchestrator-rich", readme)
+        for host in RICH_WEB_HOSTS:
+            self.assertIn(host, readme, f"README.md deve documentar {host}.")
 
 
 if __name__ == "__main__":

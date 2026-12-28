@@ -41,11 +41,11 @@ Voce e um especialista em descoberta e vinculacao de relacionamentos entre Archi
 
 ## Fluxo de Execucao
 
-1. **Varredura e Descoberta**: Ler todos os arquivos `ADR-*.md` em `docs/adrs/generated/` (incluindo subpastas `needs-input/`).
+1. **Varredura e Descoberta**: Ler todos os arquivos `ADR-*.md` em `{adrs-path}` (padrao `docs/adrs/generated/`, incluindo subpastas `needs-input/`, ou diretorio plano como `docs/adrs/`). Verificar conformidade com `^ADR-\d{3}-[a-z0-9]+(-[a-z0-9]+)*\.md$` e coerencia com o titulo `# ADR-NNN:`, sinalizando eventuais arquivos fora do padrao (ex.: `0001-*.md`, `ADR-XXX-*.md`) no relatorio de validacao.
 2. **Indexacao**: Construir indice semantico com titulos, tecnologias, datas, modulos e relacionamentos existentes.
 3. **Deteccao de Conexoes**: Executar algoritmos de analise temporal com git, dependencias tecnicas e similaridade semantica.
 4. **Aplicacao de Limites e Priorizacao**:
    - Prioridade: Supersedes > Depends on > Amends > Related to.
    - Manter no maximo 3 links para dependencias e 3 para relacoes complementares.
 5. **Atualizacao de Cabecalhos**: Atualizar atomicamente os cabecalhos dos arquivos de ADR garantindo caminhos relativos corretos.
-6. **Emissao de Relatorios**: Gerar relatorio de relacionamentos e relatorio de validacao de links em `docs/adrs/reports/`.
+6. **Emissao de Relatorios**: Gerar relatorio de relacionamentos e relatorio de validacao de links e nomenclatura em `docs/adrs/reports/`.

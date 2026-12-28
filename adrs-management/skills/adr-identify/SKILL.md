@@ -81,7 +81,8 @@ Para cada decisao pontuada com score >= 75:
 
 ### Contexto com ADRs Existentes
 
-- Comparar palavras-chave com `{ADRS_DIR}`.
+- Varrer `{ADRS_DIR}` (e a raiz `{OUTPUT_DIR}`) procurando arquivos `ADR-NNN-*.md` (e eventuais legados `NNNN-*.md` para evitar duplicatas, sinalizando divergencia de nomenclatura se encontrados).
+- Comparar palavras-chave com os ADRs existentes.
 - Similaridade > 70%: Alerta de possivel duplicata ou evolucao (`Supersedes`).
 - Similaridade 40% a 70%: Decisoes relacionadas (`Related to`).
 - Verificar oportunidades de consolidacao.
@@ -103,7 +104,7 @@ Para cada decisao pontuada com score >= 75:
 
 ## Modelo do Arquivo de ADR Potencial
 
-Nome do arquivo: `nome-da-decisao-em-kebab-case.md` (sem numeros no nome).
+Nome do arquivo: `nome-da-decisao-em-kebab-case.md` (sem numeros no nome; usar apenas ASCII minusculo `^[a-z0-9]+(-[a-z0-9]+)*\.md$`, sem acentos ou caracteres especiais, pois o slug sera reutilizado na Fase 3 para formar `ADR-NNN-<slug>.md`).
 
 ```markdown
 # Potential ADR: [Titulo Descritivo]

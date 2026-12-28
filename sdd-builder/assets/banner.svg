@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 80" width="380" height="80" fill="none" role="img" aria-label="SDD Retro Arcade Orchestrator">
+  <defs>
+    <linearGradient id="bgBanner" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#0B1120"/>
+    </linearGradient>
+    <radialGradient id="robotCyanGlow" cx="48" cy="48" r="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="antennaAmberGlow" cx="48" cy="14" r="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBBF24" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#FBBF24" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="titleCyanGlow" cx="170" cy="34" r="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="bannerClip">
+      <rect x="2" y="2" width="376" height="76" rx="16"/>
+    </clipPath>
+  </defs>
+
+  <!-- Rounded Horizontal Arcade Banner -->
+  <g clip-path="url(#bannerClip)">
+    <rect x="2" y="2" width="376" height="76" fill="url(#bgBanner)"/>
+    <rect x="2" y="2" width="376" height="76" fill="url(#robotCyanGlow)"/>
+    <rect x="2" y="2" width="376" height="76" fill="url(#antennaAmberGlow)"/>
+    <rect x="2" y="2" width="376" height="76" fill="url(#titleCyanGlow)"/>
+  </g>
+  <rect x="2.75" y="2.75" width="374.5" height="74.5" rx="15.25" stroke="#38BDF8" stroke-opacity="0.38" stroke-width="1.5"/>
+
+  <!-- Canonical SDD Retro Arcade Robot (22x24 pixel grid, matching assets/logo.svg) -->
+  <g transform="translate(20, 10) scale(2.5)" shape-rendering="crispEdges">
+    <!-- Antenna bulb -->
+    <rect x="10" y="0" width="2" height="1" fill="#FBBF24"/>
+    <rect x="9" y="1" width="4" height="2" fill="#FBBF24"/>
+    <rect x="10" y="3" width="2" height="1" fill="#FBBF24"/>
+    <rect x="10" y="1" width="2" height="2" fill="#FEF08A"/>
+
+    <!-- Antenna stem -->
+    <rect x="10" y="5" width="2" height="3" fill="#94A3B8"/>
+
+    <!-- Ears -->
+    <rect x="0" y="13" width="2" height="6" fill="#94A3B8"/>
+    <rect x="20" y="13" width="2" height="6" fill="#94A3B8"/>
+    <rect x="0" y="13" width="2" height="1" fill="#CBD5E1"/>
+    <rect x="20" y="13" width="2" height="1" fill="#CBD5E1"/>
+
+    <!-- Visor background -->
+    <rect x="4" y="11" width="14" height="10" fill="#060B18"/>
+
+    <!-- Head chassis -->
+    <rect x="4" y="8" width="14" height="1" fill="#F8FAFC"/>
+    <rect x="3" y="9" width="16" height="1" fill="#E2E8F0"/>
+    <rect x="2" y="10" width="18" height="1" fill="#E2E8F0"/>
+    <rect x="2" y="11" width="2" height="10" fill="#E2E8F0"/>
+    <rect x="18" y="11" width="2" height="10" fill="#E2E8F0"/>
+    <rect x="2" y="21" width="18" height="1" fill="#CBD5E1"/>
+    <rect x="3" y="22" width="16" height="1" fill="#CBD5E1"/>
+    <rect x="4" y="23" width="14" height="1" fill="#94A3B8"/>
+
+    <!-- Solid eyes (4x4 each) -->
+    <rect x="6" y="13" width="4" height="4" fill="#22D3EE"/>
+    <rect x="12" y="13" width="4" height="4" fill="#22D3EE"/>
+
+    <!-- Pixel smile -->
+    <rect x="7" y="19" width="1" height="1" fill="#22D3EE"/>
+    <rect x="8" y="20" width="6" height="1" fill="#22D3EE"/>
+    <rect x="14" y="19" width="1" height="1" fill="#22D3EE"/>
+  </g>
+
+  <!-- Subtle vertical divider -->
+  <line x1="92" y1="16" x2="92" y2="64" stroke="#38BDF8" stroke-opacity="0.24" stroke-width="1"/>
+
+  <!-- Canonical SDD Pixel Art Lettering (25x10 subpixel grid, matching TUI lines 7-11) -->
+  <!-- Subtle cyan shadow -->
+  <g transform="translate(112, 15) scale(3.5)" fill="#0891B2" fill-opacity="0.55" shape-rendering="crispEdges">
+    <rect x="1" y="0" width="5" height="1"/>
+    <rect x="0" y="1" width="7" height="1"/>
+    <rect x="0" y="2" width="2" height="2"/>
+    <rect x="5" y="2" width="2" height="1"/>
+    <rect x="0" y="4" width="6" height="1"/>
+    <rect x="1" y="5" width="6" height="1"/>
+    <rect x="5" y="6" width="2" height="2"/>
+    <rect x="0" y="7" width="2" height="1"/>
+    <rect x="0" y="8" width="7" height="1"/>
+    <rect x="1" y="9" width="5" height="1"/>
+
+    <rect x="9" y="0" width="6" height="1"/>
+    <rect x="9" y="1" width="7" height="1"/>
+    <rect x="9" y="2" width="2" height="6"/>
+    <rect x="14" y="2" width="2" height="6"/>
+    <rect x="9" y="8" width="7" height="1"/>
+    <rect x="9" y="9" width="6" height="1"/>
+
+    <rect x="18" y="0" width="6" height="1"/>
+    <rect x="18" y="1" width="7" height="1"/>
+    <rect x="18" y="2" width="2" height="6"/>
+    <rect x="23" y="2" width="2" height="6"/>
+    <rect x="18" y="8" width="7" height="1"/>
+    <rect x="18" y="9" width="6" height="1"/>
+  </g>
+  <!-- Foreground crisp SDD letters -->
+  <g transform="translate(110, 13) scale(3.5)" fill="#F8FAFC" shape-rendering="crispEdges">
+    <!-- S -->
+    <rect x="1" y="0" width="5" height="1"/>
+    <rect x="0" y="1" width="7" height="1"/>
+    <rect x="0" y="2" width="2" height="2"/>
+    <rect x="5" y="2" width="2" height="1"/>
+    <rect x="0" y="4" width="6" height="1"/>
+    <rect x="1" y="5" width="6" height="1"/>
+    <rect x="5" y="6" width="2" height="2"/>
+    <rect x="0" y="7" width="2" height="1"/>
+    <rect x="0" y="8" width="7" height="1"/>
+    <rect x="1" y="9" width="5" height="1"/>
+
+    <!-- D -->
+    <rect x="9" y="0" width="6" height="1"/>
+    <rect x="9" y="1" width="7" height="1"/>
+    <rect x="9" y="2" width="2" height="6"/>
+    <rect x="14" y="2" width="2" height="6"/>
+    <rect x="9" y="8" width="7" height="1"/>
+    <rect x="9" y="9" width="6" height="1"/>
+
+    <!-- D -->
+    <rect x="18" y="0" width="6" height="1"/>
+    <rect x="18" y="1" width="7" height="1"/>
+    <rect x="18" y="2" width="2" height="6"/>
+    <rect x="23" y="2" width="2" height="6"/>
+    <rect x="18" y="8" width="7" height="1"/>
+    <rect x="18" y="9" width="6" height="1"/>
+  </g>
+
+  <!-- Orchestrator Badge -->
+  <rect x="226" y="18" width="132" height="24" rx="12" fill="#22D3EE" fill-opacity="0.12" stroke="#22D3EE" stroke-opacity="0.45" stroke-width="1"/>
+  <circle cx="241" cy="30" r="3" fill="#22D3EE"/>
+  <text x="252" y="33.5" fill="#67E8F9" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.2">ORCHESTRATOR</text>
+
+  <!-- Subtitle -->
+  <text x="110" y="64" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.5">SPEC-DRIVEN DEVELOPMENT</text>
+</svg>

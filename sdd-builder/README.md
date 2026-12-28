@@ -167,7 +167,7 @@ O banner [Retro Arcade](skills/solution-builder/references/banner.md) mostra um 
 
 **Onde não aparece.** `prd-builder`, `spec-builder`, `feature-builder`, `work-unit`, `progress-tracker`, especialistas de stack e de teste, workers (`spec-worker`, `work-unit`, `define_subagent`) e `sdd-builder` em diagnóstico, status de roadmap ou roteamento para PRD, spec ou feature. Respostas seguintes da mesma invocação não repetem o banner; nova invocação ou rollover emite uma vez.
 
-**Formato.** O formato principal é Unicode em fonte monoespaçada, com charset `█ ▀ ▄` e espaço (`▓` permanece permitido para sombreado futuro). ANSI é opcional: se o host renderizar cor, ela só pode colorir a mesma silhueta, nunca redesenhá-la. Host sem ANSI emite o bloco Unicode sem cor. Imagem raster, emoji isolado ou arte ASCII não substituem o formato principal, e nenhum PNG/SVG/GIF é exigido em runtime.
+**Formato (Terminal / TUI vs. Interfaces Ricas).** Em terminais e CLIs (Claude Code CLI, GitHub Copilot CLI, OpenCode TUI, Antigravity CLI, Codex CLI), o formato principal continua sendo blocos Unicode em fonte monoespaçada, com charset `█ ▀ ▄` e espaço (`▓` permanece permitido para sombreado futuro); ANSI é opcional e só pode colorir a mesma silhueta, nunca redesenhá-la. Em interfaces ricas baseadas na Web/GUI sem suporte ao alinhamento TUI (**ChatGPT**, **Claude Desktop**, **Grok Build**, **Antigravity 2** e equivalentes), os orquestradores emitem exclusivamente o banner rico (`sdd-orchestrator-rich`) em Markdown puro (sem HTML `<img>` e sem ANSI), combinando o ativo vetorial horizontal [assets/banner.svg](assets/banner.svg) (robô *Retro Arcade* de `assets/logo.svg` + lettering pixel art `SDD`) com um cabeçalho blockquote — usando caminho local do plugin em hosts locais que renderizam imagem local, URL pública do GitHub em ambientes Web/Cloud e fallback apenas para o cabeçalho Markdown limpo se imagens estiverem bloqueadas/offline. Imagem raster, emoji isolado ou arte ASCII não substituem o formato principal, e nenhum PNG/SVG/GIF é exigido em runtime.
 
 Esta apresentação preserva exatamente **13 agentes sincronizados**, **7 skills compartilhadas** e os **5 empacotamentos físicos** (Claude Code, Cursor / Agent do Grok Build, GitHub Copilot CLI, OpenCode 2.2.6 e Antigravity CLI). A referência `banner.md` entra pela cópia recursiva de `skills/` e não cria 8ª skill, 14º agente nem recurso OpenCode extra.
 
@@ -491,6 +491,9 @@ sdd-builder/
 ├── .antigravity-plugin/plugin.json    # Manifest Antigravity CLI
 ├── .plugin/plugin.json                # Manifest Copilot CLI (lido antes da raiz)
 ├── plugin.json                        # Manifest Agent do Grok Build (raiz → agents/)
+├── assets/
+│   ├── logo.svg                       # Ícone vetorial Retro Arcade do plugin (256×256)
+│   └── banner.svg                     # Banner vetorial horizontal para interfaces ricas Web/GUI (380×80)
 ├── agents/                            # 13 agentes canônicos para Claude Code e Cursor (*.md)
 │   ├── sdd-builder.md
 │   ├── sdd-solution-builder.md
